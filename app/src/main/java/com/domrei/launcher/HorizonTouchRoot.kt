@@ -10,28 +10,17 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
 
 /**
- * The touch HUD's root. A touch its children (the controls and the sidebar) do not take — an empty
- * part of the screen — becomes a camera drag, or a tap becomes a click.
+ * The Horizon HUD root. The control overlay and the sidebar are its children; the overlay owns
+ * the empty-space look layer (inside its own ViewGroup, so Android's split dispatch can route one
+ * finger to the look layer and another to a button in either press order).
  *
- * The Java engine gets this from its game surface under the overlay (`handleSurfaceTouchEvent`);
- * Horizon's native client has no Java surface of its own, so this root supplies the same behaviour:
- * drag anywhere to look, tap to click a menu.
- *
- * With the sidebar's mouse option on, the same touch instead drives a visible pointer: dragging
- * moves it, and a tap clicks where it is. That is what a launcher without a mouse needs on screens
- * whose widgets are drawn by the game.
- *
- * Touch dispatch is explicit rather than Android's split motion: Android assigns every new pointer
- * to whichever full-screen child owns the first one, which makes "one finger on a button, the other
- * looking around" fail in one of the two press orders. Each pointer is routed once here — sidebar,
- * control child or look — and receives its own single-pointer event stream.
+ * This class supplies the look/click/cursor behaviour that the Java engine gets from its game
+ * surface, and draws the optional virtual pointer.
  */
 internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     /** An empty-screen touch moved. Absolute position in the view's pixels, and whether it is down. */
@@ -63,18 +52,6 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
 
     /** Whether the drawn pointer may be shown at all (menus yes, gameplay no). */
     var cursorAllowed: () -> Boolean = { true }
-
-    /** Where a pointer went on DOWN: a control/sidebar leaf or empty space. */
-    private class PointerTarget(
-        val view: View?,
-        val cursor: Boolean,
-        val offsetX: Float = 0f,
-        val offsetY: Float = 0f,
-    )
-
-    private class Hit(val view: View, val offsetX: Float, val offsetY: Float)
-
-    private val targets = HashMap<Int, PointerTarget>()
 
     private var activeId = MotionEvent.INVALID_POINTER_ID
     private var cursorPointer = MotionEvent.INVALID_POINTER_ID
@@ -131,174 +108,66 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
         canvas.drawBitmap(bitmap, null, cursorDest, cursorWhite)
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    /**
+     * An empty-space touch forwarded by the control overlay's look layer. It can arrive as a
+     * split `ACTION_POINTER_DOWN` when another finger already holds a button, so it adopts the
+     * pointer instead of assuming it is pointer 0.
+     */
+    fun handleEmptyTouch(event: MotionEvent): Boolean {
+        // The drawn pointer belongs to screens. Over the world the same drag turns the camera,
+        // even with the mouse option on: the client hides the pointer there (`cursorAllowed`).
+        if (mouseMode && cursorAllowed()) return cursorTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex
                 val id = event.getPointerId(index)
-                val hit = findLeaf(event, index)
-                if (hit != null) {
-                    targets[id] = PointerTarget(hit.view, false, hit.offsetX, hit.offsetY)
-                } else {
-                    val cursor = mouseMode && cursorAllowed()
-                    targets[id] = PointerTarget(null, cursor)
-                    val single = single(event, index, MotionEvent.ACTION_DOWN)
-                    if (cursor) {
-                        if (cursorPointer == MotionEvent.INVALID_POINTER_ID) {
-                            cursorPointer = id
-                            pointerTouch(single)
-                        }
-                    } else if (activeId == MotionEvent.INVALID_POINTER_ID) {
-                        activeId = id
-                        lastX = single.x
-                        lastY = single.y
-                        dragged = false
-                        HorizonLog.note("touch down at ${single.x.toInt()},${single.y.toInt()}")
-                        onPointer?.invoke(single.x, single.y, true)
-                    }
+                if (activeId == MotionEvent.INVALID_POINTER_ID) {
+                    activeId = id
+                    lastX = event.getX(index)
+                    lastY = event.getY(index)
+                    dragged = false
+                    HorizonLog.note("touch down at ${lastX.toInt()},${lastY.toInt()}")
+                    onPointer?.invoke(lastX, lastY, true)
                 }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until event.pointerCount) {
-                    val target = targets[event.getPointerId(i)] ?: continue
-                    val view = target.view
-                    if (view != null) {
-                        view.dispatchTouchEvent(
-                            singleAt(
-                                event,
-                                MotionEvent.ACTION_MOVE,
-                                event.getX(i) - target.offsetX,
-                                event.getY(i) - target.offsetY,
-                            ),
-                        )
-                        continue
-                    }
-                    val single = single(event, i, MotionEvent.ACTION_MOVE)
-                    if (target.cursor) {
-                        if (event.getPointerId(i) == cursorPointer) pointerTouch(single)
-                    } else if (event.getPointerId(i) == activeId) {
-                        val x = single.x
-                        val y = single.y
-                        if (!dragged && (abs(x - lastX) > slop || abs(y - lastY) > slop)) {
-                            dragged = true
-                        }
-                        if (dragged) {
-                            onLook?.invoke(x - lastX, y - lastY)
-                            onPointer?.invoke(x, y, true)
-                        }
-                        lastX = x
-                        lastY = y
-                    }
+                val index =
+                    if (activeId != MotionEvent.INVALID_POINTER_ID) event.findPointerIndex(activeId) else -1
+                if (index < 0) return true
+                val x = event.getX(index)
+                val y = event.getY(index)
+                if (!dragged && (abs(x - lastX) > slop || abs(y - lastY) > slop)) {
+                    dragged = true
                 }
+                if (dragged) {
+                    onLook?.invoke(x - lastX, y - lastY)
+                    onPointer?.invoke(x, y, true)
+                }
+                lastX = x
+                lastY = y
                 return true
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 val index = event.actionIndex
-                val id = event.getPointerId(index)
-                val target = targets.remove(id)
-                if (target != null) {
-                    val view = target.view
-                    if (view != null) {
-                        view.dispatchTouchEvent(
-                            singleAt(
-                                event,
-                                MotionEvent.ACTION_UP,
-                                event.getX(index) - target.offsetX,
-                                event.getY(index) - target.offsetY,
-                            ),
-                        )
-                    } else if (target.cursor) {
-                        val single = single(event, index, MotionEvent.ACTION_UP)
-                        if (id == cursorPointer) {
-                            pointerTouch(single)
-                            cursorPointer = MotionEvent.INVALID_POINTER_ID
-                        }
-                    } else if (id == activeId) {
-                        finishLook(event.getX(index), event.getY(index))
-                    }
+                if (event.getPointerId(index) == activeId) {
+                    finishLook(event.getX(index), event.getY(index))
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                for ((id, target) in targets) {
-                    val view = target.view ?: continue
-                    val index = event.findPointerIndex(id)
-                    if (index >= 0) {
-                        view.dispatchTouchEvent(
-                            singleAt(
-                                event,
-                                MotionEvent.ACTION_CANCEL,
-                                event.getX(index) - target.offsetX,
-                                event.getY(index) - target.offsetY,
-                            ),
-                        )
-                    }
-                }
                 if (activeId != MotionEvent.INVALID_POINTER_ID) {
                     onPointer?.invoke(lastX, lastY, false)
                     activeId = MotionEvent.INVALID_POINTER_ID
                 }
-                if (cursorPointer != MotionEvent.INVALID_POINTER_ID) {
-                    onPointer?.invoke(cursorX, cursorY, false)
-                    cursorPointer = MotionEvent.INVALID_POINTER_ID
-                }
-                targets.clear()
                 return true
             }
         }
-        return super.dispatchTouchEvent(event)
-    }
-
-    /**
-     * The deepest view under the pointer that takes a DOWN — a control button, the dpad, the
-     * joystick or a sidebar widget. Every finger gets its own leaf so simultaneous presses cannot
-     * share one pointer id in the full-screen overlay.
-     */
-    private fun findLeaf(event: MotionEvent, index: Int): Hit? {
-        val x = event.getX(index)
-        val y = event.getY(index)
-        for (i in childCount - 1 downTo 0) {
-            val child = getChildAt(i)
-            findLeafIn(child, x - child.left, y - child.top, event, child.left.toFloat(), child.top.toFloat(), index)
-                ?.let { return it }
-        }
-        return null
-    }
-
-    private fun findLeafIn(
-        view: View,
-        x: Float,
-        y: Float,
-        event: MotionEvent,
-        offsetX: Float,
-        offsetY: Float,
-        index: Int,
-    ): Hit? {
-        if (view.visibility != VISIBLE || view.width <= 0 || view.height <= 0) return null
-        if (view is ViewGroup) {
-            for (i in view.childCount - 1 downTo 0) {
-                val child = view.getChildAt(i)
-                findLeafIn(
-                    child,
-                    x - child.left,
-                    y - child.top,
-                    event,
-                    offsetX + child.left,
-                    offsetY + child.top,
-                    index,
-                )?.let { return it }
-            }
-            return null
-        }
-        if (x < 0f || y < 0f || x >= view.width || y >= view.height) return null
-        val down = singleAt(event, MotionEvent.ACTION_DOWN, x, y)
-        return if (view.dispatchTouchEvent(down)) Hit(view, offsetX, offsetY) else null
+        return false
     }
 
     /** The HUD window is going away mid-gesture (the IME took the screen): drop held input. */
     fun cancelTouches() {
-        targets.clear()
         if (activeId != MotionEvent.INVALID_POINTER_ID) {
             onPointer?.invoke(lastX, lastY, false)
             activeId = MotionEvent.INVALID_POINTER_ID
@@ -309,31 +178,24 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** One pointer at a given local point, for a single target view. */
-    private fun singleAt(event: MotionEvent, action: Int, x: Float, y: Float): MotionEvent =
-        MotionEvent.obtain(event.downTime, event.eventTime, action, x, y, event.metaState)
-
-    /** One pointer as a plain single-pointer event in screen coordinates (look/cursor). */
-    private fun single(event: MotionEvent, index: Int, action: Int): MotionEvent =
-        singleAt(event, action, event.getX(index), event.getY(index))
-
     private fun finishLook(x: Float, y: Float) {
         HorizonLog.note("touch up (dragged=$dragged)")
         onPointer?.invoke(x, y, false)
-        // The drawn pointer belongs to screens. Over the world the same drag turns the camera,
-        // even with the mouse option on: the client hides the pointer there (`cursorAllowed`).
         if (!dragged) onTap?.invoke(x, y)
         activeId = MotionEvent.INVALID_POINTER_ID
     }
 
     /** Mouse mode: a drag moves the drawn pointer, a tap clicks where it is. */
-    private fun pointerTouch(event: MotionEvent): Boolean {
+    private fun cursorTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                lastX = event.x
-                lastY = event.y
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (cursorPointer != MotionEvent.INVALID_POINTER_ID) return true
+                val index = event.actionIndex
+                cursorPointer = event.getPointerId(index)
+                downX = event.getX(index)
+                downY = event.getY(index)
+                lastX = downX
+                lastY = downY
                 if (!cursorPlaced && width > 0 && height > 0) {
                     cursorX = width / 2f
                     cursorY = height / 2f
@@ -343,10 +205,14 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = (event.x - lastX) * pointerSpeed
-                val dy = (event.y - lastY) * pointerSpeed
-                lastX = event.x
-                lastY = event.y
+                val index = event.findPointerIndex(cursorPointer)
+                if (index < 0) return true
+                val x = event.getX(index)
+                val y = event.getY(index)
+                val dx = (x - lastX) * pointerSpeed
+                val dy = (y - lastY) * pointerSpeed
+                lastX = x
+                lastY = y
                 if (dx != 0f || dy != 0f) {
                     cursorX = (cursorX + dx).coerceIn(0f, (width - 1).coerceAtLeast(0).toFloat())
                     cursorY = (cursorY + dy).coerceIn(0f, (height - 1).coerceAtLeast(0).toFloat())
@@ -355,16 +221,27 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                 }
                 return true
             }
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val index = event.actionIndex
+                if (event.getPointerId(index) != cursorPointer) return true
                 onPointer?.invoke(cursorX, cursorY, false)
-                if (abs(event.x - downX) <= slop && abs(event.y - downY) <= slop) {
+                if (abs(event.getX(index) - downX) <= slop &&
+                    abs(event.getY(index) - downY) <= slop
+                ) {
                     onTap?.invoke(cursorX, cursorY)
+                }
+                cursorPointer = MotionEvent.INVALID_POINTER_ID
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (cursorPointer != MotionEvent.INVALID_POINTER_ID) {
+                    onPointer?.invoke(cursorX, cursorY, false)
+                    cursorPointer = MotionEvent.INVALID_POINTER_ID
                 }
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> return true
         }
-        return true
+        return false
     }
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density

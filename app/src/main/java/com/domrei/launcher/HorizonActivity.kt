@@ -56,47 +56,23 @@ class HorizonActivity : NativeActivity() {
                 if (wanted != imeShown) {
                     imeShown = wanted
                     HorizonLog.note("soft keyboard ${if (wanted) "shown" else "hidden"}")
-                    // The HUD stays on screen and keeps its touches: the keyboard is the system's
-                    // own window and draws above it, so nothing has to be hidden or made
-                    // untouchable. The editable view lives in this activity's window (winit has
-                    // no IME text path of its own), so the keyboard never takes window focus from
-                    // the native surface and the client never pauses to save.
+                    // The keyboard lives in its own topmost focusable dialog (HorizonImeHost), so
+                    // it is layered above this HUD; the HUD stays visible and keeps its touches.
                     if (wanted) {
-                        setHudForTyping(true)
+                        controlsRoot?.cancelTouches()
                         imeHost?.show()
                     } else {
                         imeHost?.hide()
-                        setHudForTyping(false)
                     }
                 }
+                // A window switch can hide the IME once; put it back while the game still wants it.
+                if (wanted) imeHost?.ensureShown()
             }
             // The client flips the screen flag; redraw so the pointer appears in menus and
             // disappears over the world even if no touch has arrived since.
             controlsRoot?.let { if (it.mouseMode) it.invalidate() }
             handler.postDelayed(this, 400L)
         }
-    }
-
-    /**
-     * The IME is layered above the window that owns the focused editor. Host the editor in the
-     * HUD dialog and make that dialog focusable only while typing, so the keyboard appears above
-     * the HUD instead of under it; the HUD itself stays visible throughout.
-     */
-    private fun setHudForTyping(typing: Boolean) {
-        val dialog = controlsDialog ?: return
-        val window = dialog.window ?: return
-        if (typing) {
-            // The IME is layered above the window that owns the focused editor. Host the editor
-            // in this dialog and make it focusable while typing, so the keyboard sits above the
-            // HUD instead of under it. The HUD stays visible and keeps its touch layer.
-            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-            imeHost?.attachTo(window.decorView as? ViewGroup)
-            controlsRoot?.cancelTouches()
-        } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        }
-        HorizonLog.note("hud ${if (typing) "focusable" else "non-focusable"} for the soft keyboard")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -219,6 +195,7 @@ class HorizonActivity : NativeActivity() {
                 ring.pointer(x, y, false)
             }
         }
+        overlay.onEmptyTouch = { event -> root.handleEmptyTouch(event) }
         root.addView(
             overlay,
             ViewGroup.LayoutParams(

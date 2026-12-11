@@ -44,6 +44,21 @@ class HorizonControlOverlay(
     /** Receives one line per laid-out control and per key/mouse edge; the launcher logs them. */
     var debugSink: ((String) -> Unit)? = null
 
+    /** An empty-space touch (camera look, tap, cursor); the launcher supplies the behaviour. */
+    var onEmptyTouch: ((MotionEvent) -> Boolean)? = null
+
+    /**
+     * The bottom full-screen child. Keeping it in the same ViewGroup as the control leaves is what
+     * makes Android's split dispatch route one finger to it and another to a button, in either
+     * press order.
+     */
+    private inner class LookSurface(context: Context) : View(context) {
+        override fun onTouchEvent(event: MotionEvent): Boolean =
+            onEmptyTouch?.invoke(event) == true
+    }
+
+    private val lookSurface = LookSurface(context)
+
     private var document: GameControlLayoutDocument = GameControlLayoutDocument()
     private var hasAppliedDocument: Boolean = false
     private var controlsHidden: Boolean = false
@@ -58,17 +73,15 @@ class HorizonControlOverlay(
         isFocusable = false
         clipChildren = false
         clipToPadding = false
+        addView(lookSurface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     fun setControlsHidden(hidden: Boolean) {
         if (controlsHidden == hidden) return
         controlsHidden = hidden
-        if (hidden) {
-            releaseAllActiveInputs()
-            visibility = GONE
-        } else {
-            visibility = VISIBLE
-        }
+        if (hidden) releaseAllActiveInputs()
+        // The look surface stays: hiding the buttons must not disable camera look.
+        controlViews.forEach { it.visibility = if (hidden) GONE else VISIBLE }
     }
 
     fun isControlsHidden(): Boolean = controlsHidden
@@ -108,6 +121,10 @@ class HorizonControlOverlay(
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(w, h)
+        lookSurface.measure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+        )
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child is BaseControlElementView && child.visibility != GONE) {
@@ -125,6 +142,7 @@ class HorizonControlOverlay(
         val canvasW = (right - left).toFloat()
         val canvasH = (bottom - top).toFloat()
         if (canvasW <= 0f || canvasH <= 0f) return
+        lookSurface.layout(0, 0, right - left, bottom - top)
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child is BaseControlElementView) {
@@ -147,7 +165,7 @@ class HorizonControlOverlay(
     }
 
     private fun rebuildChildViews() {
-        removeAllViews()
+        controlViews.forEach { removeView(it) }
         controlViews.clear()
 
         document.buttons.forEach { btn ->
