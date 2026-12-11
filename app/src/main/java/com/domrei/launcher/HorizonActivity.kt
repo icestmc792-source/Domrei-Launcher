@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
-import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -87,14 +86,14 @@ class HorizonActivity : NativeActivity() {
         val dialog = controlsDialog ?: return
         val window = dialog.window ?: return
         if (typing) {
+            // Keep the HUD visible: only its full-screen touch layer stands aside, so every tap
+            // in the keyboard's area reaches the IME.
             controlsRoot?.cancelTouches()
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-            window.decorView.visibility = View.GONE
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-            window.decorView.visibility = View.VISIBLE
         }
-        HorizonLog.note("hud ${if (typing) "hidden" else "shown"} for the soft keyboard")
+        HorizonLog.note("hud ${if (typing) "touch-disabled" else "touch-enabled"} for the soft keyboard")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
