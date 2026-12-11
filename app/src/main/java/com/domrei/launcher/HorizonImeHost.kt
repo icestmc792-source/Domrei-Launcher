@@ -66,7 +66,8 @@ internal class HorizonImeHost(
 
     /** Shows the keyboard, or brings it back if it was already shown. */
     fun show() {
-        createDialog().show()
+        val window = createDialog()
+        if (!window.isShowing) window.show()
         edit.resetBuffer()
         requestShow(++showGeneration, attempt = 0)
     }
@@ -107,16 +108,24 @@ internal class HorizonImeHost(
         inputMethodManager()?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
     }
 
-    /** Hides the keyboard and removes its window. */
+    /**
+     * Hides the keyboard. The dialog window and its editor stay alive: dismissing it would leave
+     * the editor parented to a dead window, and the next open would crash trying to re-attach it.
+     */
     fun hide() {
         showGeneration++
         inputMethodManager()?.hideSoftInputFromWindow(edit.windowToken, 0)
         edit.clearFocus()
-        dialog?.dismiss()
-        dialog = null
+        dialog?.hide()
     }
 
-    fun dismiss() = hide()
+    /** Removes the window for good (activity teardown). */
+    fun dismiss() {
+        hide()
+        dialog?.dismiss()
+        dialog = null
+        (edit.parent as? ViewGroup)?.removeView(edit)
+    }
 
     private companion object {
         /** Show attempts (about a second) before the IME is assumed not to attach at all. */

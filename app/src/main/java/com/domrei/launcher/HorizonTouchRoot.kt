@@ -125,6 +125,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     activeId = id
                     lastX = event.getX(index)
                     lastY = event.getY(index)
+                    downX = lastX
+                    downY = lastY
                     dragged = false
                     HorizonLog.note("touch down at ${lastX.toInt()},${lastY.toInt()}")
                     onPointer?.invoke(lastX, lastY, true)
@@ -137,11 +139,16 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                 if (index < 0) return true
                 val x = event.getX(index)
                 val y = event.getY(index)
-                if (!dragged && (abs(x - lastX) > slop || abs(y - lastY) > slop)) {
+                // The camera must start on the first pixel of movement: waiting for the touch
+                // slop leaves a dead zone at the start of every drag. The slop is still used for
+                // the tap/click decision, from the down point, so a tap stays a tap.
+                if (!dragged && (abs(x - downX) > slop || abs(y - downY) > slop)) {
                     dragged = true
                 }
-                if (dragged) {
-                    onLook?.invoke(x - lastX, y - lastY)
+                val dx = x - lastX
+                val dy = y - lastY
+                if (dx != 0f || dy != 0f) {
+                    onLook?.invoke(dx, dy)
                     onPointer?.invoke(x, y, true)
                 }
                 lastX = x
