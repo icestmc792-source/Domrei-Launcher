@@ -1112,6 +1112,43 @@ index c305044..3a19335 100644
          // MouseHandler.grabMouse never captures an inactive window, and vanilla
          // grabs only on `setScreen(null)`: the pack prompt and server dialogs
          // are screens over the world that keep the pointer. The title screen is
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index d88543a..d6e83a5 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -1177,16 +1177,23 @@ impl Loading {
+                         .drop_pack(path, &gui.atlas, (batch.width, batch.height));
+                 }
+             }
+-            WindowEvent::Focused(false) => {
+-                self.menu.modifiers = ModifiersState::empty();
+-                self.menu.physical_keys.clear();
+-                self.menu.dragging = false;
+-                if let Some(title) = &mut self.menu.title {
+-                    title.release();
+-                    title.release_field();
++            WindowEvent::Focused(focused) => {
++                // Android gives window focus to the IME window; the touch/keyboard input still
++                // belongs to the game, and releasing the title's search field here would close
++                // the soft keyboard the moment it opens.
++                #[cfg(target_os = "android")]
++                let focused = true;
++                if !focused {
++                    self.menu.modifiers = ModifiersState::empty();
++                    self.menu.physical_keys.clear();
++                    self.menu.dragging = false;
++                    if let Some(title) = &mut self.menu.title {
++                        title.release();
++                        title.release_field();
++                    }
++                    let events = self.menu.options.release();
++                    self.menu_option_events(events);
+                 }
+-                let events = self.menu.options.release();
+-                self.menu_option_events(events);
+             }
+             WindowEvent::KeyboardInput { event, .. }
+                 if event.state == ElementState::Pressed && self.menu.pending.is_some() =>
 diff --git a/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs b/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs
 index 9f62ae8..0003060 100644
 --- a/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs

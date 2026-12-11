@@ -1,12 +1,9 @@
 package com.domrei.launcher
 
 import android.app.Activity
-import android.app.Dialog
 import android.content.Context
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.text.InputType
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -19,22 +16,23 @@ import android.widget.EditText
 /**
  * Hosts the soft keyboard for Horizon's native client.
  *
- * The editor lives in a dedicated 1×1, transparent, focusable dialog that is shown **after** the
- * HUD dialog. Android layers the IME above the window that owns the focused editor, so this puts
- * the keyboard above the HUD while the HUD stays visible. The dialog is not touchable, so it never
- * steals a tap from the HUD or the game.
+ * The editor lives in the game window itself, not in a dialog. A focusable dialog takes window
+ * focus away from `NativeActivity` every time the keyboard opens, and the client reacts to the
+ * focus loss by dropping the text field — the keyboard then closes a few milliseconds after it
+ * appears. A view in the activity window gets the IME while the window keeps focus, so the client
+ * never sees `WindowEvent::Focused(false)`; the HUD shrinks to the top of the screen while typing
+ * so the keyboard panel below it is visible and receives taps.
  *
  * winit 0.30's Android backend never delivers `WindowEvent::Ime` — so a keyboard attached to the
- * native window would show but its text would reach nothing. This editor is the only editable
- * view: the IME connects to it, and every commit, delete and enter is forwarded into the client's
- * input ring.
+ * native window would show but its text would reach nothing. This invisible view is the only
+ * editable one: the IME connects to its [EditText], and every commit, delete and enter is
+ * forwarded into the client's input ring.
  */
 internal class HorizonImeHost(
     private val activity: Activity,
     private val ring: HorizonInputRing,
 ) {
     private val edit = ImeEditText(activity, ring)
-    private var dialog: Dialog? = null
 
     /** Invalidates pending show retries when the keyboard is hidden again. */
     private var showGeneration = 0
@@ -42,43 +40,34 @@ internal class HorizonImeHost(
     private fun inputMethodManager(): InputMethodManager? =
         activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
-    /** The topmost focusable window the IME attaches to; shown after the HUD. */
-    private fun createDialog(): Dialog {
-        dialog?.let { return it }
-        val created = Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
-        created.setContentView(edit, ViewGroup.LayoutParams(1, 1))
-        created.setCancelable(false)
-        created.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            addFlags(
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            )
-            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0f)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-            setGravity(Gravity.TOP or Gravity.START)
-            setLayout(1, 1)
-        }
-        dialog = created
-        return created
+    /**
+     * Adds the editor to the game window once. Showing the keyboard afterwards only asks the IME
+     * to appear: no window is added or removed, so the game window never loses focus.
+     */
+    private fun attach() {
+        if (edit.parent != null) return
+        // Overlay the game instead of resizing its window: the client owns the surface and
+        // reconfigures its swapchain whenever the window size changes.
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        val decor = activity.window.decorView as? ViewGroup ?: return
+        decor.addView(edit, ViewGroup.LayoutParams(1, 1))
+        edit.bringToFront()
     }
 
     /** Shows the keyboard, or brings it back if it was already shown. */
     fun show() {
-        val window = createDialog()
-        if (!window.isShowing) window.show()
+        attach()
         edit.resetBuffer()
         requestShow(++showGeneration, attempt = 0)
     }
 
     /**
      * Asks the IME to appear, retrying briefly: the first request can land before the window has
-     * focus. It stops as soon as the IME is attached or [hide] runs, so a keyboard the player
-     * dismisses is not forced back up.
+     * focus (and before a freshly attached editor is focusable). It stops as soon as the IME is
+     * attached or [hide] runs, so a keyboard the player dismisses is not forced back up.
      */
     private fun requestShow(generation: Int, attempt: Int) {
-        if (generation != showGeneration || dialog?.isShowing != true) return
+        if (generation != showGeneration || edit.parent == null) return
         if (attempt > 0 && inputMethodManager()?.isActive(edit) == true) return
         if (attempt >= IME_ATTEMPTS) {
             if (inputMethodManager()?.isActive(edit) != true) {
@@ -100,30 +89,22 @@ internal class HorizonImeHost(
     /** Re-assert the keyboard while the game still wants it, without clearing its buffer. */
     fun ensureShown() {
         if (isActive()) return
-        if (dialog?.isShowing != true) {
-            show()
-            return
-        }
+        attach()
         edit.requestFocus()
         inputMethodManager()?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
     }
 
-    /**
-     * Hides the keyboard. The dialog window and its editor stay alive: dismissing it would leave
-     * the editor parented to a dead window, and the next open would crash trying to re-attach it.
-     */
+    /** Hides the keyboard. The game window keeps focus throughout, so the client never pauses. */
     fun hide() {
         showGeneration++
-        inputMethodManager()?.hideSoftInputFromWindow(edit.windowToken, 0)
+        if (edit.isAttachedToWindow) {
+            inputMethodManager()?.hideSoftInputFromWindow(edit.windowToken, 0)
+        }
         edit.clearFocus()
-        dialog?.hide()
     }
 
-    /** Removes the window for good (activity teardown). */
     fun dismiss() {
         hide()
-        dialog?.dismiss()
-        dialog = null
         (edit.parent as? ViewGroup)?.removeView(edit)
     }
 
