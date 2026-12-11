@@ -62,8 +62,8 @@ class HorizonActivity : NativeActivity() {
                     // no IME text path of its own), so the keyboard never takes window focus from
                     // the native surface and the client never pauses to save.
                     if (wanted) {
-                        imeHost?.show()
                         setHudForTyping(true)
+                        imeHost?.show()
                     } else {
                         imeHost?.hide()
                         setHudForTyping(false)
@@ -78,22 +78,25 @@ class HorizonActivity : NativeActivity() {
     }
 
     /**
-     * On devices where the HUD window sits above the IME, its full-screen touch layer swallows
-     * the keyboard's taps. Keep the same dialog window (hide()/show() can fail to re-add it after
-     * the IME takes the token): make it invisible and non-touchable, then restore both.
+     * The IME is layered above the window that owns the focused editor. Host the editor in the
+     * HUD dialog and make that dialog focusable only while typing, so the keyboard appears above
+     * the HUD instead of under it; the HUD itself stays visible throughout.
      */
     private fun setHudForTyping(typing: Boolean) {
         val dialog = controlsDialog ?: return
         val window = dialog.window ?: return
         if (typing) {
-            // Keep the HUD visible: only its full-screen touch layer stands aside, so every tap
-            // in the keyboard's area reaches the IME.
+            // The IME is layered above the window that owns the focused editor. Host the editor
+            // in this dialog and make it focusable while typing, so the keyboard sits above the
+            // HUD instead of under it. The HUD stays visible and keeps its touch layer.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            imeHost?.attachTo(window.decorView as? ViewGroup)
             controlsRoot?.cancelTouches()
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         }
-        HorizonLog.note("hud ${if (typing) "touch-disabled" else "touch-enabled"} for the soft keyboard")
+        HorizonLog.note("hud ${if (typing) "focusable" else "non-focusable"} for the soft keyboard")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

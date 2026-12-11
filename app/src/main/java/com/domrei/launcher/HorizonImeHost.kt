@@ -37,6 +37,25 @@ internal class HorizonImeHost(
 ) {
     private val edit = ImeEditText(activity, ring)
 
+    /** The decor the editor currently lives in (the game window, or the HUD dialog). */
+    private var host: ViewGroup? = null
+
+    /**
+     * Move the editor into [container]. The IME is layered above the window that owns the focused
+     * editor, so hosting it in the HUD dialog puts the keyboard above the HUD instead of under it.
+     */
+    fun attachTo(container: ViewGroup?) {
+        if (container == null) return
+        if (edit.parent === container) {
+            host = container
+            return
+        }
+        (edit.parent as? ViewGroup)?.removeView(edit)
+        host = container
+        container.addView(edit, ViewGroup.LayoutParams(1, 1))
+        edit.bringToFront()
+    }
+
     /** Invalidates pending show retries when the keyboard is hidden again. */
     private var showGeneration = 0
 
@@ -52,7 +71,7 @@ internal class HorizonImeHost(
         // Overlay the game instead of resizing its window: the client owns the surface and
         // reconfigures its swapchain whenever the window size changes.
         activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        val decor = activity.window.decorView as? ViewGroup ?: return
+        val decor = host ?: (activity.window.decorView as? ViewGroup) ?: return
         decor.addView(edit, ViewGroup.LayoutParams(1, 1))
         edit.bringToFront()
     }
