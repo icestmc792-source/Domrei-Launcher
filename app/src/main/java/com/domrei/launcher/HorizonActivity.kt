@@ -16,6 +16,7 @@ import android.system.Os
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -47,6 +48,9 @@ class HorizonActivity : NativeActivity() {
     private var sidebar: HorizonSidebarOverlay? = null
     private var controlsDialog: Dialog? = null
     private var imeHost: HorizonImeHost? = null
+    /** The system keyboard's height in window pixels (Starling's `onImeHeight`). */
+    private var imeHeightPx = 0
+    private var hudTyping = false
     private val handler = Handler(Looper.getMainLooper())
     private var imeShown = false
     private val imePoll = object : Runnable {
@@ -78,25 +82,35 @@ class HorizonActivity : NativeActivity() {
     }
 
     /**
-     * This device layers the HUD dialog above the IME, so a full-screen HUD covers the keyboard
-     * and typing taps hit HUD buttons (usually Escape, which closes chat). Shrink the HUD window to
-     * the top part of the screen while the keyboard is up: the HUD stays visible and usable, and the
-     * keyboard panel below it is neither covered nor intercepted.
+     * The HUD is a dialog window above the activity, and this device keeps it above the IME too.
+     * Size it to the visible area above the keyboard (as Starling's game lays its HUD out above
+     * `window height − keyboard height`), so the keyboard panel below is never covered. Without a
+     * reported IME height, fall back to the top [HUD_TYPING_FRACTION] of the screen.
      */
     private fun setHudForTyping(typing: Boolean) {
+        hudTyping = typing
+        if (typing) controlsRoot?.cancelTouches()
+        applyHudTypingHeight()
+    }
+
+    private fun applyHudTypingHeight() {
         val window = controlsDialog?.window ?: return
+        val full = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val visible = if (hudTyping) {
+            if (imeHeightPx > 0) {
+                (full - imeHeightPx).coerceIn(1, full)
+            } else {
+                (full * HUD_TYPING_FRACTION).toInt().coerceIn(1, full)
+            }
+        } else {
+            full
+        }
         val params = window.attributes
         params.gravity = Gravity.TOP
-        params.height = if (typing) {
-            val full = resources.displayMetrics.heightPixels.coerceAtLeast(1)
-            (full * HUD_TYPING_FRACTION).toInt().coerceAtLeast(1)
-        } else {
-            WindowManager.LayoutParams.MATCH_PARENT
-        }
+        params.height = if (hudTyping) visible else WindowManager.LayoutParams.MATCH_PARENT
         window.attributes = params
-        if (typing) controlsRoot?.cancelTouches()
         HorizonLog.note(
-            "hud ${if (typing) "shrunk for the soft keyboard" else "restored"}",
+            "hud ${if (hudTyping) "above keyboard ($visible/${full}px)" else "restored"}",
         )
     }
 
@@ -128,6 +142,16 @@ class HorizonActivity : NativeActivity() {
         // as the Java game and the launcher do. Without it the black native window stops below the
         // nav bar and a punch-hole leaves a black corner.
         configureFullScreenWithCutout()
+        // Starling's onImeHeight: the game lays its HUD out above `window height − keyboard`.
+        // Our HUD is a dialog window, so resize it to the same visible area while typing.
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            if (ime != imeHeightPx) {
+                imeHeightPx = ime
+                if (hudTyping) applyHudTypingHeight()
+            }
+            insets
+        }
         // HyperOS treats a registered gameplay session differently from an unknown native
         // surface; the Java engine marks it the same way when its GL surface appears.
         HyperOsDisplayOptimizer.updateGameState(this, isLoading = true, uninterrupted = false)
