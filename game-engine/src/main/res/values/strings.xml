@@ -6,6 +6,8 @@
     <string name="game_sidebar_resolution_value">%1$d%% (%2$dx%3$d)</string>
     <string name="game_sidebar_fps_display">FPS Display</string>
     <string name="game_sidebar_hide_controls">Hide</string>
+    <string name="game_sidebar_mouse">Mouse cursor</string>
+    <string name="game_sidebar_cursor_speed">Cursor speed</string>
     <string name="game_sidebar_controls_layout">Controls</string>
     <string name="game_sidebar_controls_current">Current: %1$s</string>
     <string name="game_sidebar_controls_none">None</string>

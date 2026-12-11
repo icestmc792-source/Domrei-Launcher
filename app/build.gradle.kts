@@ -19,12 +19,23 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        // The bundled Horizon client and its preparer are arm64 only. Filtering here also keeps
+        // the packaged APK from carrying x86/x86_64/armeabi copies of libc++/JNA/unpack200.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // A release build is the small install to try on device: R8 removes the unused
+            // Compose/runtime classes from the 29 MiB of debug dex. Signed with the debug key so
+            // it installs over the debug build during testing.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -35,12 +46,34 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    lint {
+        // Fork: targetSdk 28 is required so Horizon's preparer can exec the bundled JRE from app
+        // data (W^X blocks that from 29). This app is sideloaded, not a Play release.
+        disable += "ExpiredTargetSdkVersion"
+    }
     buildFeatures {
         compose = true
     }
     packaging {
         jniLibs {
+            // Compressed, not stored: the Android client is ~130 MiB stripped and deflate takes
+            // it to ~50 MiB, which makes every device install/test cycle much smaller. targetSdk
+            // 28 therefore extracts native libraries at install time (`extractNativeLibs=true`),
+            // and the ELF itself is still linked with 16 KiB segments for 16 KiB-page devices.
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/*.kotlin_module",
+                "META-INF/*.version",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
         }
     }
 }
@@ -72,8 +105,6 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
-    debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation(libs.androidx.ui.test.manifest)
 }
 
 // Stage Horizon's native client (`libmain.so`) into the app's jniLibs, so the `NativeActivity`
@@ -87,7 +118,7 @@ val horizonDir: String? =
 val horizonVariant: String =
     (findProperty("horizonVariant") as String?)
         ?: horizonDir?.let { dir ->
-            listOf("fast", "release", "debug").firstOrNull { variant ->
+            listOf("small", "fast", "release", "debug").firstOrNull { variant ->
                 file("$dir/target/aarch64-linux-android/$variant/libmain.so").isFile
             }
         }

@@ -1,0 +1,33 @@
+--- a/src/event.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/event.rs	2026-12-11 09:37:26.528680534 +0000
+@@ -655,6 +655,30 @@
+     pub(crate) platform_specific: platform_impl::KeyEventExtra,
+ }
+ 
++#[cfg(target_os = "android")]
++impl KeyEvent {
++    /// A key event injected by a runtime that has no window-system key event of its own
++    /// (Horizon's Android HUD feeds GLFW key codes through a shared-memory ring). Android's
++    /// platform-specific extras are empty, so nothing is lost.
++    pub fn synthetic(
++        physical_key: keyboard::PhysicalKey,
++        logical_key: keyboard::Key,
++        text: Option<SmolStr>,
++        state: ElementState,
++        repeat: bool,
++    ) -> Self {
++        Self {
++            physical_key,
++            logical_key,
++            text,
++            location: keyboard::KeyLocation::Standard,
++            state,
++            repeat,
++            platform_specific: platform_impl::KeyEventExtra {},
++        }
++    }
++}
++
+ /// Describes keyboard modifiers event.
+ #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+ pub struct Modifiers {

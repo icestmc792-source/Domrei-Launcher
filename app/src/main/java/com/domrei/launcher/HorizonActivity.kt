@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -25,6 +26,7 @@ import com.domrei.gameengine.controls.GameControlLayoutDocument
 import com.domrei.gameengine.controls.GameControlOverlayView
 import com.domrei.gameengine.controls.GameControlsStore
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Horizon's native client, started by [HorizonLauncher].
@@ -57,13 +59,42 @@ class HorizonActivity : NativeActivity() {
                     HorizonLog.note("soft keyboard ${if (wanted) "shown" else "hidden"}")
                     // The HUD stays on screen and keeps its touches: the keyboard is the system's
                     // own window and draws above it, so nothing has to be hidden or made
-                    // untouchable. A separate invisible window owns the editable view, because
-                    // the native surface (winit on Android) has no IME text path of its own.
-                    if (wanted) imeHost?.show() else imeHost?.hide()
+                    // untouchable. The editable view lives in this activity's window (winit has
+                    // no IME text path of its own), so the keyboard never takes window focus from
+                    // the native surface and the client never pauses to save.
+                    if (wanted) {
+                        imeHost?.show()
+                        setHudForTyping(true)
+                    } else {
+                        imeHost?.hide()
+                        setHudForTyping(false)
+                    }
                 }
             }
+            // The client flips the screen flag; redraw so the pointer appears in menus and
+            // disappears over the world even if no touch has arrived since.
+            controlsRoot?.let { if (it.mouseMode) it.invalidate() }
             handler.postDelayed(this, 400L)
         }
+    }
+
+    /**
+     * On devices where the HUD window sits above the IME, its full-screen touch layer swallows
+     * the keyboard's taps. Keep the same dialog window (hide()/show() can fail to re-add it after
+     * the IME takes the token): make it invisible and non-touchable, then restore both.
+     */
+    private fun setHudForTyping(typing: Boolean) {
+        val dialog = controlsDialog ?: return
+        val window = dialog.window ?: return
+        if (typing) {
+            controlsRoot?.cancelTouches()
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.decorView.visibility = View.GONE
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.decorView.visibility = View.VISIBLE
+        }
+        HorizonLog.note("hud ${if (typing) "hidden" else "shown"} for the soft keyboard")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,7 +107,17 @@ class HorizonActivity : NativeActivity() {
         }
         HorizonLog.attach(intent?.getStringExtra(EXTRA_LOG_FILE)?.let(::File))
         logFile = HorizonLog.file
-        super.onCreate(savedInstanceState)
+        // The loader's failure message is otherwise only in logcat, which is unavailable on a
+        // sideloaded device: record it where the launcher's log tools can pick it up.
+        HorizonLog.note("activity onCreate: loading libmain.so")
+        try {
+            super.onCreate(savedInstanceState)
+        } catch (error: Throwable) {
+            HorizonLog.note(
+                "native library load failed: ${error.javaClass.name}: ${error.message}",
+            )
+            throw error
+        }
         // The Java engine's GameActivity does the same: the game is interactive, so the system
         // screen timeout must not pause it (and end the native loop) while it is on screen.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -134,7 +175,7 @@ class HorizonActivity : NativeActivity() {
         handler.removeCallbacks(imePoll)
         handler.postDelayed(imePoll, 500L)
         imeHost = HorizonImeHost(this, ring)
-        val overlayPrefs = getSharedPreferences(PREFS_GAME_OVERLAY, MODE_PRIVATE)
+        val overlayPrefs = getSharedPreferences(PREFS_HORIZON_OVERLAY, MODE_PRIVATE)
         val hidden = overlayPrefs.getBoolean(KEY_CONTROLS_HIDDEN, false)
         val accent = getSharedPreferences(PREFS_APPEARANCE, MODE_PRIVATE)
             .getInt(KEY_ACCENT_ARGB, DEFAULT_ACCENT_ARGB)
@@ -153,14 +194,22 @@ class HorizonActivity : NativeActivity() {
             onGlfwMouseButton = { buttonIndex, pressed -> ring.mouseButton(buttonIndex, pressed) },
             onCameraLookDelta = { dx, dy -> ring.look(dx, dy) },
         ).apply {
+            debugSink = { HorizonLog.note(it) }
             setLayoutDocument(document)
             setControlsHidden(hidden)
         }
 
+        val mouseMode = overlayPrefs.getBoolean(KEY_MOUSE_MODE, false)
+        val cursorSpeed = overlayPrefs.getInt(KEY_CURSOR_SPEED, DEFAULT_CURSOR_SPEED)
+            .coerceIn(25, 200)
         // Empty-screen touches the controls and the sidebar leave alone: a camera drag in a world,
         // a pointer in a screen, a click on a tap. The Java engine gets these from its game surface.
         val root = HorizonTouchRoot(this).apply {
+            this.mouseMode = mouseMode
+            pointerSpeed = cursorSpeed / 100f
+            cursorAllowed = { ring.guiWanted() }
             onPointer = { x, y, down -> ring.pointer(x, y, down) }
+            onLook = { dx, dy -> ring.look(dx, dy) }
             onTap = { x, y ->
                 ring.pointer(x, y, true)
                 ring.mouseButton(0, true)
@@ -186,6 +235,8 @@ class HorizonActivity : NativeActivity() {
             initialResolutionScale = 100,
             initialFpsEnabled = overlayPrefs.getBoolean(KEY_FPS_DISPLAY_ENABLED, false),
             initialControlsHidden = hidden,
+            initialMouseMode = mouseMode,
+            initialCursorSpeed = cursorSpeed,
             initialControlLayouts = index.layouts,
             initialSelectedControlLayoutId = index.selectedLayoutId,
             resolveResolutionPreview = { _ ->
@@ -205,6 +256,14 @@ class HorizonActivity : NativeActivity() {
             onControlsHiddenChanged = { controlsHidden ->
                 overlay.setControlsHidden(controlsHidden)
                 overlayPrefs.edit().putBoolean(KEY_CONTROLS_HIDDEN, controlsHidden).apply()
+            },
+            onMouseModeChanged = { enabled ->
+                root.mouseMode = enabled
+                overlayPrefs.edit().putBoolean(KEY_MOUSE_MODE, enabled).apply()
+            },
+            onCursorSpeedChanged = { percent ->
+                root.pointerSpeed = percent / 100f
+                overlayPrefs.edit().putInt(KEY_CURSOR_SPEED, percent).apply()
             },
             onControlLayoutSelected = { summary ->
                 store.selectLayout(summary.id, this)
@@ -256,6 +315,12 @@ class HorizonActivity : NativeActivity() {
                 controls = overlay
                 sidebar = sidebarView
                 controlsDialog = dialog
+                root.postDelayed({
+                    HorizonLog.note(
+                        "hud size root=${root.width}x${root.height} " +
+                            "overlay=${overlay.width}x${overlay.height}",
+                    )
+                }, 500L)
             }
             .onFailure {
                 HorizonLog.note("touch controls could not be shown: $it")
@@ -290,6 +355,7 @@ class HorizonActivity : NativeActivity() {
 
     override fun onDestroy() {
         HorizonLog.note("activity destroyed (finishing=$isFinishing)")
+        HorizonLog.note("engine log tail: ${engineLogTail().take(1200)}")
         handler.removeCallbacks(imePoll)
         imeHost?.dismiss()
         imeHost = null
@@ -337,14 +403,23 @@ class HorizonActivity : NativeActivity() {
     }
 
     override fun onPause() {
-        HorizonLog.note("activity paused")
+        HorizonLog.note("activity paused (finishing=$isFinishing)")
         HyperOsDisplayOptimizer.updateGameState(this, isLoading = false, uninterrupted = false)
         super.onPause()
     }
 
     override fun onStop() {
-        HorizonLog.note("activity stopped")
+        HorizonLog.note("activity stopped (finishing=$isFinishing)")
         super.onStop()
+    }
+
+    /** Startup is not a screen to leave with Back; the client's own pause/exit handles it later. */
+    @Suppress("DEPRECATION")
+    @Deprecated("Startup Back is not a way out of the loading screen.")
+    override fun onBackPressed() {
+        HorizonLog.note("back pressed (gameplayStarted=$gameplayStarted)")
+        if (!gameplayStarted) return
+        super.onBackPressed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -374,8 +449,29 @@ class HorizonActivity : NativeActivity() {
         super.onLowMemory()
     }
 
-    private fun trimLabel(level: Int): String = when (level) {
-        ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> "running moderate"
+    /**
+     * The last lines of the engine's own log (`HORIZON_HOME/logs/latest.log`), written into the
+     * launcher log when the activity dies. The client's startup and panic messages go there, so a
+     * close that never reaches its dialog still leaves a reason the player can send.
+     */
+    private fun engineLogTail(): String = runCatching {
+        val file = File(HorizonLauncher.home(this), "logs/latest.log")
+        if (!file.isFile) return@runCatching "none"
+        RandomAccessFile(file, "r").use { raf ->
+            val start = (raf.length() - 4096L).coerceAtLeast(0L)
+            raf.seek(start)
+            val bytes = ByteArray((raf.length() - start).toInt())
+            raf.readFully(bytes)
+            val text = String(bytes, Charsets.UTF_8)
+            text.lineSequence()
+                .filter { it.isNotBlank() }
+                .toList()
+                .takeLast(8)
+                .joinToString(" | ")
+        }
+    }.getOrDefault("unreadable")
+
+    private fun trimLabel(level: Int): String = when (level) {        ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> "running moderate"
         ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> "running low"
         ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> "running critical"
         ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> "ui hidden"
@@ -394,10 +490,15 @@ class HorizonActivity : NativeActivity() {
 
         // The same preferences the Java engine's GameActivity reads, so a controls-hidden toggle
         // and the accent color carry over to Horizon without a second settings screen.
-        private const val PREFS_GAME_OVERLAY = "domrei_game_overlay_prefs"
+        // Separate from the Java engine's "domrei_game_overlay_prefs": hiding the HUD there must
+        // not leave Horizon without on-screen controls, and vice versa.
+        private const val PREFS_HORIZON_OVERLAY = "domrei_horizon_overlay_prefs"
         private const val PREFS_APPEARANCE = "domrei_appearance"
         private const val KEY_ACCENT_ARGB = "accent_color_argb"
         private const val KEY_CONTROLS_HIDDEN = "controls_hidden"
+        private const val KEY_MOUSE_MODE = "mouse_mode"
+        private const val KEY_CURSOR_SPEED = "cursor_speed"
+        private const val DEFAULT_CURSOR_SPEED = 100
         private const val KEY_FPS_DISPLAY_ENABLED = "fps_display_enabled"
         private const val KEY_SIDEBAR_EDGE = "sidebar_edge"
         private const val KEY_SIDEBAR_FRACTION = "sidebar_fraction"

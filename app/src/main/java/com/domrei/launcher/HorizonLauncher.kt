@@ -41,6 +41,7 @@ internal object HorizonLauncher {
         instanceManager: MinecraftInstanceManager,
         logManager: EngineLogManager,
         javaHome: String? = null,
+        account: LauncherAccount? = null,
     ) {
         // The client links AAudio, which exists only from Android 8.0 (API 26).
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
@@ -119,6 +120,23 @@ internal object HorizonLauncher {
             // winit has no monitor refresh rate on Android, so the F3 line printed "@0Hz". The
             // display's real rate gives it the number the rest of the game already uses.
             putString("HORIZON_REFRESH_MILLIHZ", displayRefreshMillihertz(context).toString())
+            // The selected account is the player: the same name the Java engine launches with
+            // (an offline UUID is derived from it), its saved skin and cape, and the model.
+            account?.username?.takeIf { it.isNotBlank() }?.let {
+                putString("HORIZON_PLAYER_NAME", it)
+            }
+            account?.let { selected ->
+                AccountSkinManager.existingSkinFile(context, selected)?.let {
+                    putString("HORIZON_OFFLINE_SKIN", it.absolutePath)
+                }
+                putString(
+                    "HORIZON_OFFLINE_SKIN_MODEL",
+                    if (selected.skinVariant == com.domrei.skinview.SkinModel.SLIM) "slim" else "classic",
+                )
+                AccountSkinManager.existingCapeFile(context, selected)?.let {
+                    putString("HORIZON_OFFLINE_CAPE", it.absolutePath)
+                }
+            }
             // NativeActivity's glue thread is spawned from RUST_MIN_STACK; without this it gets
             // Rust's default 2 MiB, too small for the guest (and JNI's stack check then fails on
             // audio). HorizonActivity sets it too, before loading the library.

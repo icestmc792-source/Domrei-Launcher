@@ -129,6 +129,22 @@ object AccountSkinManager {
         return listOf(uuid, cleanUuid, account.id).distinct()
     }
 
+    /** The account's saved skin PNG, if the wardrobe has one for it. */
+    fun existingSkinFile(context: Context, account: LauncherAccount): File? =
+        skinStorageKeys(account)
+            .asSequence()
+            .map { getSkinFile(context, it) }
+            .firstOrNull { it.isFile && it.length() > 0 }
+
+    /** The account's saved cape PNG, if the wardrobe has one for it. */
+    fun existingCapeFile(context: Context, account: LauncherAccount): File? {
+        if (!isMicrosoftAccount(account)) return null
+        return getSkinCandidates(account)
+            .asSequence()
+            .map { getCapeFile(context, it) }
+            .firstOrNull { it.isFile && it.length() > 0 }
+    }
+
     fun hasSkin(context: Context, account: LauncherAccount): Boolean {
         return skinStorageKeys(account).any { key ->
             val file = getSkinFile(context, key)

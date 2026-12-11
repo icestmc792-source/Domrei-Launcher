@@ -23,107 +23,152 @@ import java.security.MessageDigest
  * is what makes the imported files match Horizon's `research-lock.json`.
  */
 internal object HorizonBaseProvisioner {
+    /**
+     * Makes sure the pinned version JSON exists before [ensure] reads it.
+     *
+     * The native client writes it on its first run, but that is after this pre-launch step: on a
+     * fresh install [ensure] would see no manifest, skip, and the client would then fail on the
+     * first library the launcher's own install lacks. Fetching it here (from the URL
+     * `research-lock.json` pins, whose path carries the SHA-1) lets one launch provision
+     * everything. No-op when the client already wrote it.
+     */
+    suspend fun ensurePinnedManifest(
+        root: File,
+        version: String,
+        onProgress: (String) -> Unit,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pinned = File(root, ".local/minecraft/$version/manifest.json")
+            if (pinned.isFile && pinned.length() > 0L) return@runCatching pinned
+            val lock = JSONObject(File(root, "research-lock.json").readText(Charsets.UTF_8))
+                .getJSONObject("minecraft")
+            val sha1 = lock.getString("manifest_sha1")
+            val pinnedVersion = lock.optString("version").ifBlank { version }
+            onProgress("Minecraft $pinnedVersion version file")
+            download(
+                "https://piston-meta.mojang.com/v1/packages/$sha1/$pinnedVersion.json",
+                pinned,
+            )
+            require(matches(pinned, sha1)) { "pinned version file checksum mismatch" }
+            pinned
+        }
+    }
+
     suspend fun ensure(
         rootDir: File,
         pinnedManifest: File,
         version: String,
-        onProgress: (String) -> Unit,
+        onProgress: (String, Float) -> Unit,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(pinnedManifest.isFile) { "missing ${pinnedManifest.path}" }
             val manifest = JSONObject(pinnedManifest.readText(Charsets.UTF_8))
             val downloads = manifest.optJSONObject("downloads") ?: JSONObject()
-
-            downloads.optJSONObject("client")?.let { client ->
-                val jar = File(rootDir, "versions/$version/$version.jar")
-                if (!matches(jar, client.optString("sha1"))) {
-                    onProgress("Minecraft $version client")
-                    download(client.optString("url"), jar)
-                }
-            }
-
-            downloads.optJSONObject("server")?.let { server ->
-                val jar = File(rootDir, "horizon-server-$version.jar")
-                if (!matches(jar, server.optString("sha1"))) {
-                    onProgress("Minecraft $version server")
-                    download(server.optString("url"), jar)
-                }
-            }
-
             val libraries = manifest.optJSONArray("libraries")
-            if (libraries != null) {
-                for (index in 0 until libraries.length()) {
-                    val artifact = libraries.optJSONObject(index)
-                        ?.optJSONObject("downloads")
-                        ?.optJSONObject("artifact")
-                        ?: continue
-                    val path = artifact.optString("path")
-                    val url = artifact.optString("url")
-                    if (path.isBlank() || url.isBlank()) continue
-                    val target = File(rootDir, "libraries/$path")
-                    if (matches(target, artifact.optString("sha1"))) continue
-                    onProgress(path)
-                    download(url, target)
-                }
-            }
 
+            // The asset index is small, and its object list supplies the denominator: fetch it
+            // first so every later step can report a real fraction instead of 0.
             var assetIndexId: String? = null
+            var assetHashes: List<String> = emptyList()
             manifest.optJSONObject("assetIndex")?.let { index ->
                 val id = index.optString("id")
                 val url = index.optString("url")
                 if (id.isNotBlank() && url.isNotBlank()) {
                     val target = File(rootDir, "assets/indexes/$id.json")
                     if (!matches(target, index.optString("sha1"))) {
-                        onProgress("asset index $id")
+                        onProgress("asset index $id", 0.01f)
                         download(url, target)
                     }
                     assetIndexId = id
+                    assetHashes = runCatching {
+                        val objects = JSONObject(target.readText(Charsets.UTF_8))
+                            .optJSONObject("objects") ?: return@runCatching emptyList()
+                        objects.keys().asSequence()
+                            .mapNotNull { name ->
+                                objects.optJSONObject(name)?.optString("hash")
+                                    ?.takeIf { it.isNotBlank() }
+                            }
+                            .toList()
+                    }.getOrDefault(emptyList())
                 }
             }
+
+            val libraryArtifacts = (0 until (libraries?.length() ?: 0)).mapNotNull { index ->
+                libraries?.optJSONObject(index)
+                    ?.optJSONObject("downloads")
+                    ?.optJSONObject("artifact")
+                    ?.takeIf { !it.optString("path").isBlank() && !it.optString("url").isBlank() }
+            }
+            val client = downloads.optJSONObject("client")
+            val server = downloads.optJSONObject("server")
+            val total = (
+                (if (client != null) 1 else 0) +
+                    (if (server != null) 1 else 0) +
+                    libraryArtifacts.size +
+                    (if (assetIndexId != null) 1 else 0) +
+                    assetHashes.size
+                ).coerceAtLeast(1)
+            var done = 0
+            fun step(stage: String) {
+                done += 1
+                onProgress(stage, (done.toFloat() / total).coerceIn(0f, 1f))
+            }
+
+            client?.let { artifact ->
+                val jar = File(rootDir, "versions/$version/$version.jar")
+                if (!matches(jar, artifact.optString("sha1"))) {
+                    download(artifact.optString("url"), jar)
+                }
+                step("Minecraft $version client")
+            }
+
+            server?.let { artifact ->
+                val jar = File(rootDir, "horizon-server-$version.jar")
+                if (!matches(jar, artifact.optString("sha1"))) {
+                    download(artifact.optString("url"), jar)
+                }
+                step("Minecraft $version server")
+            }
+
+            for (artifact in libraryArtifacts) {
+                val path = artifact.optString("path")
+                val target = File(rootDir, "libraries/$path")
+                if (!matches(target, artifact.optString("sha1"))) {
+                    download(artifact.optString("url"), target)
+                }
+                step(path)
+            }
+
+            assetIndexId?.let { id -> step("asset index $id") }
+
             // The asset objects the index names: sounds, languages, built-in packs, the panorama.
-            assetIndexId?.let { id -> downloadAssetObjects(rootDir, id, onProgress) }
+            var assetDone = 0
+            for (chunk in assetHashes.chunked(12)) {
+                coroutineScope {
+                    chunk.map { hash ->
+                        async(Dispatchers.IO) {
+                            val target = File(rootDir, "assets/objects/${hash.take(2)}/$hash")
+                            if (!matches(target, hash)) {
+                                // Best effort: one unreachable object must not abort the whole
+                                // prepare; the preparer reports any it actually needed.
+                                runCatching { download("$ASSET_BASE/${hash.take(2)}/$hash", target) }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                assetDone += chunk.size
+                done += chunk.size
+                onProgress(
+                    "assets $assetDone/${assetHashes.size}",
+                    (done.toFloat() / total).coerceIn(0f, 1f),
+                )
+            }
+            onProgress("Minecraft $version files ready", 1f)
             Unit
         }
     }
 
     private const val ASSET_BASE = "https://resources.download.minecraft.net"
-
-    /**
-     * Downloads every asset object the index names, under `assets/objects/<first two>/<hash>`,
-     * skipping ones already present with the right SHA-1. Sounds, languages, the built-in packs
-     * and the title panorama all come from here.
-     */
-    private suspend fun downloadAssetObjects(
-        rootDir: File,
-        indexId: String,
-        onProgress: (String) -> Unit,
-    ) {
-        val indexFile = File(rootDir, "assets/indexes/$indexId.json")
-        if (!indexFile.isFile) return
-        val objects = JSONObject(indexFile.readText(Charsets.UTF_8)).optJSONObject("objects") ?: return
-        // `objects` maps an asset name ("icons/minecraft.icns") to { hash, size }; the object lives
-        // under assets/objects/<first two hex digits of the hash>/<hash>.
-        val names = objects.keys().asSequence().toList()
-        var done = 0
-        for (chunk in names.chunked(12)) {
-            coroutineScope {
-                chunk.map { name ->
-                    async(Dispatchers.IO) {
-                        val hash = objects.optJSONObject(name)?.optString("hash").orEmpty()
-                        if (hash.isBlank()) return@async
-                        val target = File(rootDir, "assets/objects/${hash.take(2)}/$hash")
-                        if (!matches(target, hash)) {
-                            // Best effort: one unreachable object must not abort the whole prepare;
-                            // the preparer reports any it actually needed.
-                            runCatching { download("$ASSET_BASE/${hash.take(2)}/$hash", target) }
-                        }
-                    }
-                }.awaitAll()
-            }
-            done += chunk.size
-            onProgress("assets $done/${names.size}")
-        }
-    }
 
     /** Whether [file] exists and its SHA-1 equals [expected] (case-insensitive). */
     private fun matches(file: File, expected: String?): Boolean {

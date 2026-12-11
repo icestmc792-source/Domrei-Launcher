@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -37,6 +41,8 @@ class HorizonLoadingDialog(
     private lateinit var status: TextView
     private lateinit var close: Button
     private var failed = false
+    /** What the preparation bar shows; stage boundaries jump it, a slow creep shows it is alive. */
+    private var displayed = 0f
 
     private val poll = object : Runnable {
         override fun run() {
@@ -64,13 +70,96 @@ class HorizonLoadingDialog(
                 showFailure(last)
                 return
             }
+            updateProgress(lines)
             handler.postDelayed(this, 700L)
         }
     }
 
+    /**
+     * The preparer prints a line per stage; it does not print fractions, and `javac`/an export can
+     * run for minutes without a line. Map the stages to a fraction and creep a little between
+     * them, so the bar moves during the long silent stretches instead of sitting at 0.
+     */
+    private fun updateProgress(lines: List<String>) {
+        var target = 0.02f
+        var exports = 0
+        for (line in lines) {
+            if (!line.startsWith("horizon-prepare:")) continue
+            val text = line.removePrefix("horizon-prepare:").trim()
+            val next = when {
+                text.startsWith("Using imported") -> 0.05f
+                text.startsWith("Checked the game files") -> 0.10f
+                text.startsWith("Compiling") -> 0.12f
+                text.startsWith("Compiled server exporters") -> 0.20f
+                text.startsWith("Compiled client exporters") -> 0.28f
+                text.startsWith("Exporting") -> {
+                    exports += 1
+                    (0.28f + exports * 0.015f).coerceAtMost(0.66f)
+                }
+                text.contains("sound", ignoreCase = true) -> 0.74f
+                text.contains("font", ignoreCase = true) -> 0.82f
+                text.contains("panorama", ignoreCase = true) -> 0.86f
+                text.contains("pack", ignoreCase = true) -> 0.90f
+                text.contains("language", ignoreCase = true) -> 0.94f
+                text.startsWith("Prepared Horizon native-client resources") -> 0.99f
+                text.startsWith("Done") -> 1f
+                else -> null
+            }
+            if (next != null && next > target) target = next
+        }
+        // Preparation now runs in the launcher before this activity; what is left here is the
+        // client's own startup (renderer, UI atlas, block sprites, pipelines). Follow its log so
+        // "building textures" advances the same bar instead of leaving it still.
+        val startup = listOf(
+            "Horizon renderer: asking Vulkan" to 0.05f,
+            "Horizon renderer: device ready" to 0.12f,
+            "Horizon: UI bundle ready" to 0.28f,
+            "Horizon: block sprites" to 0.34f,
+            "Horizon: core-ready" to 0.42f,
+            "Horizon: resources loaded" to 0.52f,
+            "Horizon renderer: pipelines ready" to 0.62f,
+            "Horizon: loading screen shown" to 0.72f,
+            "Horizon: world renderer ready" to 0.82f,
+            "Horizon: startup handoff" to 0.88f,
+        )
+        for (line in lines) {
+            for ((marker, value) in startup) {
+                if (value > target && line.contains(marker)) target = value
+            }
+        }
+        displayed = if (displayed < target) {
+            target
+        } else {
+            (displayed + 0.0006f).coerceAtMost((target + 0.03f).coerceAtMost(0.98f))
+        }
+        val value = (displayed * 1000).toInt()
+        if (progress.progress != value) progress.progress = value
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window?.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                attributes = attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        } else {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                }
+            }
+            WindowCompat.setDecorFitsSystemWindows(this, false)
+            val controller = WindowCompat.getInsetsController(this, decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
         setCancelable(false)
         setCanceledOnTouchOutside(false)
 
@@ -81,18 +170,18 @@ class HorizonLoadingDialog(
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
-        val subtitle = TextView(activity).apply {
-            text = activity.getString(R.string.horizon_preparing_subtitle)
-            setTextColor(Color.LTGRAY)
-            textSize = 14f
-            gravity = Gravity.CENTER
+        progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 1000
+            progress = 0
         }
-        progress = ProgressBar(activity).apply { isIndeterminate = true }
+        // Only a failure shows text; while preparing, the screen is the title and the bar.
         status = TextView(activity).apply {
+            visibility = View.GONE
             setTextColor(Color.GRAY)
             textSize = 12f
             gravity = Gravity.CENTER
-            maxLines = 4
+            maxLines = 8
             ellipsize = TextUtils.TruncateAt.END
         }
         close = Button(activity).apply {
@@ -110,12 +199,11 @@ class HorizonLoadingDialog(
                 addView(title)
                 addView(
                     progress,
-                    LinearLayout.LayoutParams(96, 96).apply {
-                        topMargin = 32
-                        bottomMargin = 24
-                    },
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = 32 },
                 )
-                addView(subtitle)
                 addView(
                     status,
                     LinearLayout.LayoutParams(
@@ -139,14 +227,16 @@ class HorizonLoadingDialog(
     private fun showFailure(line: String) {
         if (failed) return
         failed = true
+        HorizonLog.note("loading stopped: ${line.take(300)}")
         progress.visibility = View.GONE
-        status.maxLines = 8
+        status.visibility = View.VISIBLE
         status.setTextColor(Color.rgb(255, 120, 120))
         status.text = line
         close.visibility = View.VISIBLE
     }
 
     private fun returnToLauncher() {
+        HorizonLog.note("loading screen closed by the player")
         dismiss()
         activity.startActivity(
             Intent(activity, LauncherActivity::class.java).apply {

@@ -119,20 +119,28 @@ class MinecraftInstanceManager(
             }
         }
 
-        if (loaded.isEmpty() && instancesDir.isDirectory) {
+        // An instance folder can outlive the index (an app reinstall, or a folder the player
+        // kept): merge every instance.json the index does not name, then persist the recovered
+        // entries so the list and selection survive the next launch too.
+        var recovered = false
+        if (instancesDir.isDirectory) {
             instancesDir.listFiles()?.forEach { dir ->
                 if (dir.isDirectory) {
                     val file = File(dir, "instance.json")
                     if (file.isFile) {
                         runCatching {
                             parseInstanceJson(JSONObject(file.readText(Charsets.UTF_8)))?.let { inst ->
-                                loaded[inst.id] = inst
+                                if (!loaded.containsKey(inst.id)) {
+                                    loaded[inst.id] = inst
+                                    recovered = true
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        if (recovered) writeInstancesIndex(loaded.values.toList())
 
         val fromIndex = indexFile.isFile && loaded.isNotEmpty()
         val bogusIds = loaded.keys.filter { id ->

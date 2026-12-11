@@ -1,11 +1,9 @@
 package com.domrei.launcher
 
-import android.app.Dialog
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.text.InputType
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -14,87 +12,102 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 
 /**
  * Hosts the soft keyboard for Horizon's native client.
  *
- * The client draws through winit on `NativeActivity`, and winit 0.30's Android backend never
- * delivers `WindowEvent::Ime` — so a keyboard attached to the native window would show but its
- * text would reach nothing. This invisible 1x1 dialog owns the only editable view: the IME
- * connects to its [EditText], and every commit, delete and enter is forwarded into the client's
- * input ring. The touch HUD stays where it is underneath; the keyboard is the system's own window
- * and draws above both, so the controls remain visible while typing.
+ * The editor lives in the game window itself, not in a dialog. A focusable dialog takes window
+ * focus away from `NativeActivity` every time the keyboard opens, and the client pauses on focus
+ * loss: it saves and pauses the integrated server, and a focus change while a world is still
+ * loading leaves it wedged (a frozen frame, with the client's log stopping right after "live
+ * features ready"). A view in the game window gets the IME while the window keeps focus, so the
+ * client never sees `WindowEvent::Focused(false)` — the same reason the Java engine's overlay can
+ * type without pausing. The manifest's `adjustNothing` keeps the IME from resizing the native
+ * surface, which the client would treat as a display change and rebuild its swapchain for.
+ *
+ * winit 0.30's Android backend never delivers `WindowEvent::Ime` — so a keyboard attached to the
+ * native window would show but its text would reach nothing. This invisible view is the only
+ * editable one: the IME connects to its [EditText], and every commit, delete and enter is
+ * forwarded into the client's input ring. The touch HUD stays where it is underneath; the IME is
+ * the system's own window and draws above it.
  */
-internal class HorizonImeHost(context: Context, private val ring: HorizonInputRing) {
-    private val edit = ImeEditText(context, ring)
+internal class HorizonImeHost(
+    private val activity: Activity,
+    private val ring: HorizonInputRing,
+) {
+    private val edit = ImeEditText(activity, ring)
 
-    private val dialog = Dialog(
-        context,
-        android.R.style.Theme_DeviceDefault_Dialog,
-    ).apply {
-        setContentView(edit, ViewGroup.LayoutParams(1, 1))
-        setCancelable(false)
-        setCanceledOnTouchOutside(false)
-        window?.apply {
-            // A floating dialog theme marks the window ALT_FOCUSABLE_IM (it would rather not show
-            // the IME); the opposite is exactly what this window is for. It takes window focus so
-            // the IME attaches.
-            clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            // Dialogs are touch-modal by default: they swallow touches outside themselves, which
-            // would leave the touch HUD behind this 1x1 window untouchable. Let those through.
-            addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
-            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0f)
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setGravity(Gravity.TOP or Gravity.START)
-            setLayout(1, 1)
-        }
+    /** Invalidates pending show retries when the keyboard is hidden again. */
+    private var showGeneration = 0
+
+    private fun inputMethodManager(): InputMethodManager? =
+        activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+
+    /**
+     * Adds the editor to the game window once. Showing the keyboard afterwards only asks the IME
+     * to appear: no window is added or removed, so the game window never loses focus.
+     */
+    private fun attach() {
+        if (edit.parent != null) return
+        // Overlay the game instead of resizing its window: the client owns the surface and
+        // reconfigures its swapchain whenever the window size changes.
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        val decor = activity.window.decorView as? ViewGroup ?: return
+        decor.addView(edit, ViewGroup.LayoutParams(1, 1))
+        edit.bringToFront()
     }
-
-    private val appContext = context.applicationContext
 
     /** Shows the keyboard, or brings it back if it was already shown. */
     fun show() {
-        if (!dialog.isShowing) {
-            runCatching { dialog.show() }
-        }
+        attach()
         edit.resetBuffer()
-        val window = dialog.window ?: return
-        window.setGravity(Gravity.TOP or Gravity.START)
-        window.setLayout(1, 1)
-        // Re-assert on every show: the theme is applied when the window is added.
-        window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        edit.requestFocus()
-        // Post the requests: a freshly shown window is not focusable yet.
+        requestShow(++showGeneration, attempt = 0)
+    }
+
+    /**
+     * Asks the IME to appear, retrying briefly: the first request can land before the window has
+     * focus (and before a freshly attached editor is focusable). It stops as soon as the IME is
+     * attached or [hide] runs, so a keyboard the player dismisses is not forced back up.
+     */
+    private fun requestShow(generation: Int, attempt: Int) {
+        if (generation != showGeneration || edit.parent == null) return
+        if (attempt > 0 && inputMethodManager()?.isActive(edit) == true) return
+        if (attempt >= IME_ATTEMPTS) {
+            // A window that took its surface can still host an input connection, but that is worth
+            // confirming on a device: if the IME never attaches, this line is the only trace and
+            // the editor has to move back to a window of its own.
+            if (inputMethodManager()?.isActive(edit) != true) {
+                HorizonLog.note("soft keyboard did not attach to the game window")
+            }
+            return
+        }
         edit.post {
+            if (generation != showGeneration) return@post
             edit.requestFocus()
-            WindowCompat.getInsetsController(window, edit)
-                .show(WindowInsetsCompat.Type.ime())
-            val imm = appContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+            inputMethodManager()?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+            edit.postDelayed({ requestShow(generation, attempt + 1) }, IME_RETRY_MILLIS)
         }
     }
 
-    /** Hides the keyboard and lets the activity's window take the focus back. */
+    /** Hides the keyboard. The game window keeps focus throughout, so the client never pauses. */
     fun hide() {
-        dialog.window?.let { window ->
-            WindowCompat.getInsetsController(window, edit).hide(WindowInsetsCompat.Type.ime())
+        showGeneration++
+        if (edit.isAttachedToWindow) {
+            inputMethodManager()?.hideSoftInputFromWindow(edit.windowToken, 0)
         }
         edit.clearFocus()
-        runCatching { if (dialog.isShowing) dialog.dismiss() }
     }
 
-    fun dismiss() = hide()
+    fun dismiss() {
+        hide()
+        (edit.parent as? ViewGroup)?.removeView(edit)
+    }
+
+    private companion object {
+        /** Show attempts (about a second) before the IME is assumed not to attach at all. */
+        const val IME_ATTEMPTS = 4
+        const val IME_RETRY_MILLIS = 300L
+    }
 }
 
 /**
@@ -190,22 +203,45 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
                 return super.deleteSurroundingText(beforeLength, afterLength)
             }
 
+            // Gboard and other modern keyboards delete in Unicode code points; the plain
+            // `deleteSurroundingText` override above never sees those.
+            override fun deleteSurroundingTextInCodePoints(
+                beforeLength: Int,
+                afterLength: Int,
+            ): Boolean {
+                val count = beforeLength.coerceAtLeast(0)
+                if (count > 0) noteDelete()
+                repeat(count) { ring.backspace() }
+                return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+            }
+
             override fun sendKeyEvent(event: KeyEvent): Boolean {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    when (event.keyCode) {
-                        KeyEvent.KEYCODE_DEL -> {
-                            noteDelete()
-                            ring.backspace()
+                if (event.action == KeyEvent.ACTION_UP) return true
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DEL -> {
+                        noteDelete()
+                        ring.backspace()
+                        return super.sendKeyEvent(event)
+                    }
+                    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        noteEnter()
+                        ring.enter()
+                        return true
+                    }
+                    // A keyboard that sends characters as key events: they are text, never game
+                    // keys, so the soft keyboard can type but cannot make the player walk.
+                    else -> {
+                        val code = event.unicodeChar
+                        if (code != 0) {
+                            val text = String(Character.toChars(code))
+                            noteText(text)
+                            ring.text(text)
                             return super.sendKeyEvent(event)
                         }
-                        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                            noteEnter()
-                            ring.enter()
-                            return true
-                        }
+                        // Modifiers, arrows, function keys: consumed, never forwarded.
+                        return true
                     }
                 }
-                return super.sendKeyEvent(event)
             }
 
             override fun performEditorAction(editorAction: Int): Boolean {

@@ -1,0 +1,2393 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 42ef7e1..0525d2f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2280,6 +2280,20 @@ dependencies = [
+ name = "horizon-addresses"
+ version = "0.1.0"
+ 
++[[package]]
++name = "horizon-android"
++version = "0.1.0"
++dependencies = [
++ "cc",
++ "horizon-client",
++ "horizon-game",
++ "horizon-prepare",
++ "libc",
++ "serde_json",
++ "ureq",
++ "winit",
++]
++
+ [[package]]
+ name = "horizon-anticheat"
+ version = "0.1.0"
+@@ -8281,8 +8295,6 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+ [[package]]
+ name = "winit"
+ version = "0.30.13"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
+ dependencies = [
+  "ahash",
+  "android-activity",
+diff --git a/Cargo.toml b/Cargo.toml
+index b0bc415..accec20 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -9,6 +9,7 @@ members = [
+     "crates/horizon-hooks",
+     "crates/horizon-mod-host",
+     "crates/horizon-game",
++    "crates/horizon-android",
+     "crates/horizon-official",
+     "crates/horizon-heartbeat",
+     "crates/horizon-name-tag",
+@@ -122,6 +123,8 @@ naga = { path = "third_party/naga" }
+ # game died before main on CPUs without it (Core 2, #7264; THIRD_PARTY_NOTICES.md). Drop this and
+ # the folder once a libmimalloc-sys release has microsoft/mimalloc#1291's fix.
+ libmimalloc-sys = { path = "third_party/libmimalloc-sys" }
++# winit 0.30.13 with `KeyEvent::synthetic`, so the Android HUD can feed real key events.
++winit = { path = "third_party/winit" }
+ 
+ # Line tables keep file:line in backtraces; full debug info made every
+ # example and test binary hundreds of megabytes and slow to link.
+@@ -174,3 +177,15 @@ inherits = "release"
+ lto = false
+ codegen-units = 16
+ incremental = true
++# The client is ~180 MiB with the symbol tables (which the loader never needs). Strip them at link
++# time: the APK compresses the result, so this is the single biggest install-size win.
++strip = "symbols"
++
++# Smallest useful client for shipping: -Os rather than -O3, stripped. LTO is left off because
++# per-crate LTO + codegen-units=1 exceeds the 15 GiB build box when horizon-client-render compiles.
++[profile.small]
++inherits = "release"
++opt-level = "s"
++lto = false
++codegen-units = 16
++strip = "symbols"
+diff --git a/crates/horizon-android/Cargo.toml b/crates/horizon-android/Cargo.toml
+new file mode 100644
+index 0000000..057bb4b
+--- /dev/null
++++ b/crates/horizon-android/Cargo.toml
+@@ -0,0 +1,31 @@
++[package]
++name = "horizon-android"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++rust-version.workspace = true
++description = "Android's NativeActivity entry for Horizon: the android_main android-activity calls"
++publish = false
++
++[lib]
++name = "main"
++crate-type = ["cdylib"]
++path = "src/lib.rs"
++
++[dependencies]
++horizon-client = { path = "../horizon-client", default-features = false }
++# Controllers are left out (hidapi has no Android backend) and so are the TLS-heavy extras
++# (friends/cosmetics/telemetry): bionic allows only 128 TLS keys, and the client ran out at world
++# join with them on.
++horizon-game = { path = "../horizon-game", default-features = false, features = ["audio"] }
++horizon-prepare = { path = "../horizon-prepare" }
++winit = { version = "0.30.13", features = ["android-native-activity"] }
++libc = "0.2"
++serde_json = "1"
++ureq = { version = "2", default-features = false, features = ["tls"] }
++
++[build-dependencies]
++cc = "1"
++
++[lints]
++workspace = true
+diff --git a/crates/horizon-android/build.rs b/crates/horizon-android/build.rs
+new file mode 100644
+index 0000000..03730fc
+--- /dev/null
++++ b/crates/horizon-android/build.rs
+@@ -0,0 +1,23 @@
++//! Android links bionic's `pthread_key_create`; see `src/tls_keys.c` for why the client's TLS keys
++//! are kept in native thread storage and only one real bionic key is used.
++
++fn main() {
++    println!("cargo:rerun-if-changed=src/tls_keys.c");
++    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
++        return;
++    }
++
++    cc::Build::new()
++        .file("src/tls_keys.c")
++        .warnings(true)
++        .compile("horizon_tls_keys");
++
++    for name in [
++        "pthread_key_create",
++        "pthread_key_delete",
++        "pthread_getspecific",
++        "pthread_setspecific",
++    ] {
++        println!("cargo:rustc-link-arg=-Wl,--wrap={name}");
++    }
++}
+diff --git a/crates/horizon-android/src/lib.rs b/crates/horizon-android/src/lib.rs
+new file mode 100644
+index 0000000..47e25fc
+--- /dev/null
++++ b/crates/horizon-android/src/lib.rs
+@@ -0,0 +1,104 @@
++//! Android's entry point for Horizon: `android_main`, the launcher's log, and preparation.
++#![cfg(target_os = "android")]
++
++use std::path::PathBuf;
++
++use winit::platform::android::activity::AndroidApp;
++
++#[unsafe(no_mangle)]
++pub fn android_main(app: AndroidApp) {
++    redirect_output();
++    println!(
++        "horizon: android_main, data={:?}",
++        std::env::var_os("HORIZON_HOME")
++    );
++    prepare_if_needed();
++    // The launcher's HUD may already exist; the entry path installs this too. `install` is
++    // idempotent, and doing it here means input works even if a future entry skips `prepare()`.
++    horizon_client::android_input::install();
++    horizon_client::platform::install_android_app(app);
++    horizon_game::main();
++    println!("horizon: client main returned");
++}
++
++fn redirect_output() {
++    use std::os::unix::io::AsRawFd;
++
++    let Some(path) = std::env::var_os("HORIZON_LOG_FILE").filter(|value| !value.is_empty()) else {
++        return;
++    };
++    let Ok(file) = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(PathBuf::from(path))
++    else {
++        return;
++    };
++    // SAFETY: `file` owns a valid fd for the rest of the block, and both targets are standard fds.
++    unsafe {
++        libc::dup2(file.as_raw_fd(), libc::STDOUT_FILENO);
++        libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO);
++    }
++    std::mem::forget(file);
++}
++
++fn prepare_if_needed() {
++    let Some(resources) = env_path("HORIZON_RESOURCES") else {
++        return;
++    };
++    if resources.join("horizon-resources.json").is_file() {
++        return;
++    }
++    let Some(root) = env_path("HORIZON_PREPARE_ROOT").filter(|root| root.is_dir()) else {
++        println!("horizon: no prepared resources and no HORIZON_PREPARE_ROOT to build them");
++        return;
++    };
++    let options = horizon_prepare::Options {
++        root: root.clone(),
++        import: true,
++        minecraft_dir: env_path("HORIZON_MINECRAFT_DIR"),
++        server_jar: env_path("HORIZON_SERVER_JAR"),
++        java_home: env_path("HORIZON_JAVA_HOME"),
++        inputs: horizon_prepare::artifacts::Inputs {
++            version_json: pinned_manifest(&root),
++            ..Default::default()
++        },
++        output: Some(resources),
++    };
++    let log = |line: &str| println!("horizon-prepare: {line}");
++    match horizon_prepare::prepare(&options, &log) {
++        Ok(_) => log("resources prepared"),
++        Err(error) => println!("preparation failed: {error}"),
++    }
++}
++
++fn pinned_manifest(root: &std::path::Path) -> Option<PathBuf> {
++    use std::io::Read;
++
++    let lock: serde_json::Value =
++        serde_json::from_slice(&std::fs::read(root.join("research-lock.json")).ok()?).ok()?;
++    let minecraft = lock.get("minecraft")?;
++    let version = minecraft.get("version")?.as_str()?;
++    let sha1 = minecraft.get("manifest_sha1")?.as_str()?;
++    let path = root
++        .join(".local/minecraft")
++        .join(version)
++        .join("manifest.json");
++    if path.is_file() {
++        return Some(path);
++    }
++    let url = format!("https://piston-meta.mojang.com/v1/packages/{sha1}/{version}.json");
++    let response = ureq::get(&url).call().ok()?;
++    let mut bytes = Vec::new();
++    response.into_reader().read_to_end(&mut bytes).ok()?;
++    std::fs::create_dir_all(path.parent()?).ok()?;
++    std::fs::write(&path, bytes).ok()?;
++    println!("horizon: fetched the pinned {version} version file");
++    Some(path)
++}
++
++fn env_path(name: &str) -> Option<PathBuf> {
++    std::env::var_os(name)
++        .filter(|value| !value.is_empty())
++        .map(PathBuf::from)
++}
+diff --git a/crates/horizon-android/src/tls_keys.c b/crates/horizon-android/src/tls_keys.c
+new file mode 100644
+index 0000000..c7dc092
+--- /dev/null
++++ b/crates/horizon-android/src/tls_keys.c
+@@ -0,0 +1,159 @@
++//! Rust's `std` implements `thread_local!` with a `pthread_key_create` key on Android (the target
++//! has `target_thread_local = 0`, so even `const` thread-locals use one). bionic's
++//! `PTHREAD_KEYS_MAX` is 128 for the whole process, and Horizon plus its dependencies cross that at
++//! world join ("fatal runtime error: out of TLS keys").
++//!
++//! This shim keeps our library's keys in per-thread heap tables instead, using one real bionic key
++//! only to find the table and run its destructors when a thread exits. The linker's `--wrap` flags
++//! redirect every `pthread_key_*`/`pthread_*specific` reference in this shared object (Rust `std`,
++//! the client, and the statically linked C dependencies) here; libc, ART and `libc++_shared.so`
++//! keep using bionic's own key table.
++
++#define _GNU_SOURCE
++#include <errno.h>
++#include <pthread.h>
++#include <stdatomic.h>
++#include <stddef.h>
++#include <stdlib.h>
++
++// Generous: Rust's std already uses a few dozen, and Horizon's crates a few more. Each thread that
++// touches TLS allocates one table (8 KiB) on first use and frees it at thread exit.
++#define HORIZON_TLS_KEYS 1024
++// Fake keys are far above bionic's 0..127 range, so they cannot collide with a real key that
++// another library created and passed to us.
++#define HORIZON_TLS_BASE 0x40000000
++
++extern int __real_pthread_key_create(pthread_key_t *key,
++                                     void (*destructor)(void *));
++extern int __real_pthread_key_delete(pthread_key_t key);
++extern void *__real_pthread_getspecific(pthread_key_t key);
++extern int __real_pthread_setspecific(pthread_key_t key, const void *value);
++
++typedef struct {
++    void *values[HORIZON_TLS_KEYS];
++} HorizonSlots;
++
++static _Atomic int next_key;
++static void (*destructors[HORIZON_TLS_KEYS])(void *);
++
++// One real key per process. Its value is the calling thread's HorizonSlots*, and bionic calls
++// run_destructors with it at thread exit. Deliberately no `_Thread_local`: the NDK compiles that as
++// emulated TLS on Android, which itself calls the pthread key functions we are wrapping.
++static pthread_key_t slots_key;
++static pthread_once_t slots_key_once = PTHREAD_ONCE_INIT;
++static int slots_key_ready;
++
++static void run_destructors(void *value) {
++    HorizonSlots *slots = (HorizonSlots *)value;
++    if (slots == NULL) {
++        return;
++    }
++    // bionic clears a key's value before calling its destructor. Point it back at the table so a
++    // destructor that calls setspecific writes here instead of allocating a second table.
++    __real_pthread_setspecific(slots_key, slots);
++    for (int round = 0; round < 4; round++) {
++        int ran = 0;
++        for (int i = 0; i < HORIZON_TLS_KEYS; i++) {
++            void *stored = slots->values[i];
++            if (stored == NULL) {
++                continue;
++            }
++            slots->values[i] = NULL;
++            void (*destructor)(void *) = destructors[i];
++            if (destructor != NULL) {
++                destructor(stored);
++                ran = 1;
++            }
++        }
++        if (!ran) {
++            break;
++        }
++    }
++    __real_pthread_setspecific(slots_key, NULL);
++    free(slots);
++}
++
++static void create_slots_key(void) {
++    if (__real_pthread_key_create(&slots_key, run_destructors) == 0) {
++        slots_key_ready = 1;
++    }
++}
++
++static void ensure_key(void) {
++    pthread_once(&slots_key_once, create_slots_key);
++}
++
++static HorizonSlots *existing_slots(void) {
++    ensure_key();
++    if (!slots_key_ready) {
++        return NULL;
++    }
++    return (HorizonSlots *)__real_pthread_getspecific(slots_key);
++}
++
++static HorizonSlots *make_slots(void) {
++    HorizonSlots *slots = existing_slots();
++    if (slots == NULL && slots_key_ready) {
++        slots = calloc(1, sizeof(HorizonSlots));
++        if (slots != NULL) {
++            __real_pthread_setspecific(slots_key, slots);
++        }
++    }
++    return slots;
++}
++
++static int slot(pthread_key_t key) {
++    if (key < HORIZON_TLS_BASE) {
++        return -1;
++    }
++    int index = key - HORIZON_TLS_BASE;
++    return index < HORIZON_TLS_KEYS ? index : -1;
++}
++
++int __wrap_pthread_key_create(pthread_key_t *key,
++                              void (*destructor)(void *)) {
++    int index = atomic_fetch_add(&next_key, 1);
++    if (index >= HORIZON_TLS_KEYS) {
++        return EAGAIN;
++    }
++    destructors[index] = destructor;
++    if (key != NULL) {
++        *key = HORIZON_TLS_BASE + index;
++    }
++    return 0;
++}
++
++int __wrap_pthread_key_delete(pthread_key_t key) {
++    int index = slot(key);
++    if (index < 0) {
++        return __real_pthread_key_delete(key);
++    }
++    destructors[index] = NULL;
++    HorizonSlots *slots = existing_slots();
++    if (slots != NULL) {
++        slots->values[index] = NULL;
++    }
++    return 0;
++}
++
++void *__wrap_pthread_getspecific(pthread_key_t key) {
++    int index = slot(key);
++    if (index < 0) {
++        return __real_pthread_getspecific(key);
++    }
++    HorizonSlots *slots = existing_slots();
++    return slots != NULL ? slots->values[index] : NULL;
++}
++
++int __wrap_pthread_setspecific(pthread_key_t key, const void *value) {
++    int index = slot(key);
++    if (index < 0) {
++        return __real_pthread_setspecific(key, value);
++    }
++    HorizonSlots *slots = make_slots();
++    if (slots == NULL) {
++        return ENOMEM;
++    }
++    slots->values[index] = (void *)value;
++    return 0;
++}
+diff --git a/crates/horizon-chunk-codec/src/lib.rs b/crates/horizon-chunk-codec/src/lib.rs
+index c998682..275e801 100644
+--- a/crates/horizon-chunk-codec/src/lib.rs
++++ b/crates/horizon-chunk-codec/src/lib.rs
+@@ -22,10 +22,8 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
+ const DEFAULT_ZSTD_LEVEL: i32 = 1;
+ 
+ thread_local! {
+-    static ZSTD_ENCODER: RefCell<CompressContext> = RefCell::new(
+-        CompressContext::new(DEFAULT_ZSTD_LEVEL).expect("valid default zstd level")
+-    );
+-    static ZSTD_DECODER: RefCell<DecompressContext> = RefCell::new(DecompressContext::new());
++    static ZSTD_ENCODER: RefCell<Option<CompressContext>> = const { RefCell::new(None) };
++    static ZSTD_DECODER: RefCell<Option<DecompressContext>> = const { RefCell::new(None) };
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -66,7 +64,10 @@ impl Codec {
+                 out.truncate(start + count);
+                 out
+             }
+-            Self::Zstd { level } => ZSTD_ENCODER.with_borrow_mut(|encoder| -> io::Result<_> {
++            Self::Zstd { level } => ZSTD_ENCODER.with_borrow_mut(|slot| -> io::Result<_> {
++                let encoder = slot.get_or_insert_with(|| {
++                    CompressContext::new(DEFAULT_ZSTD_LEVEL).expect("valid default zstd level")
++                });
+                 encoder
+                     .set_level(level)
+                     .map_err(|err| invalid(err.to_string()))?;
+@@ -127,7 +128,10 @@ fn inflate_zstd(bytes: &[u8]) -> io::Result<Vec<u8>> {
+     }
+     let mut out = Vec::new();
+     ZSTD_DECODER
+-        .with_borrow_mut(|decoder| decoder.decompress_into_with_limit(bytes, &mut out, MAX_BYTES))
++        .with_borrow_mut(|slot| {
++            slot.get_or_insert_with(DecompressContext::new)
++                .decompress_into_with_limit(bytes, &mut out, MAX_BYTES)
++        })
+         .map_err(zstd_decode_error)?;
+     Ok(out)
+ }
+diff --git a/crates/horizon-client-render/src/light.rs b/crates/horizon-client-render/src/light.rs
+index 50e603f..0dbbcc5 100644
+--- a/crates/horizon-client-render/src/light.rs
++++ b/crates/horizon-client-render/src/light.rs
+@@ -443,7 +443,7 @@ pub fn release_scratch() {
+ }
+ 
+ thread_local! {
+-    static RELIGHT_SCRATCH: RefCell<RelightScratch> = RefCell::new(RelightScratch::new());
++    static RELIGHT_SCRATCH: RefCell<Option<RelightScratch>> = const { RefCell::new(None) };
+ }
+ 
+ struct RelightScratch {
+@@ -1354,7 +1354,8 @@ pub fn relight(
+     if positions.is_empty() {
+         return;
+     }
+-    RELIGHT_SCRATCH.with_borrow_mut(|scratch| {
++    RELIGHT_SCRATCH.with_borrow_mut(|slot| {
++        let scratch = slot.get_or_insert_with(RelightScratch::new);
+         scratch.clear();
+         let mut region = Region::new(world);
+         relight_region(
+diff --git a/crates/horizon-client-render/src/logging.rs b/crates/horizon-client-render/src/logging.rs
+index 1fe4fb9..e3d35bc 100644
+--- a/crates/horizon-client-render/src/logging.rs
++++ b/crates/horizon-client-render/src/logging.rs
+@@ -502,7 +502,7 @@ impl log::Log for Logger {
+             ),
+             _ => {}
+         }
+-        let stderr = horizon.then(|| message.clone());
++        let stderr = (horizon || cfg!(target_os = "android")).then(|| message.clone());
+         tap(thread, level, &message);
+         self.send(thread, level, &message, stderr);
+         if gate == Gate::Last {
+diff --git a/crates/horizon-client-render/src/mesher/sides.rs b/crates/horizon-client-render/src/mesher/sides.rs
+index d3290de..b9d985b 100644
+--- a/crates/horizon-client-render/src/mesher/sides.rs
++++ b/crates/horizon-client-render/src/mesher/sides.rs
+@@ -351,14 +351,17 @@ pub(super) fn sort_sourced(
+         looks.resize(solid.len() / 4, QuadLook::default());
+     }
+     let grouped = GROUPED.load(Ordering::Relaxed);
+-    SORT_SCRATCH
+-        .with_borrow_mut(|scratch| sort_with(solid, tints, sources, looks, grouped, scratch))
++    SORT_SCRATCH.with_borrow_mut(|slot| {
++        let scratch = slot.get_or_insert_with(SortScratch::default);
++        sort_with(solid, tints, sources, looks, grouped, scratch)
++    })
+ }
+ 
+ /// `sort`, with all the opaque parts first when `grouped`.
+ #[cfg(test)]
+ pub(super) fn sort_parts(solid: &mut Vec<TerrainVertex>, grouped: bool) -> Sides {
+-    SORT_SCRATCH.with_borrow_mut(|scratch| {
++    SORT_SCRATCH.with_borrow_mut(|slot| {
++        let scratch = slot.get_or_insert_with(SortScratch::default);
+         sort_with(
+             solid,
+             &mut Vec::new(),
+@@ -386,7 +389,8 @@ struct SortScratch {
+     looks: Vec<QuadLook>,
+ }
+ thread_local! {
+-    static SORT_SCRATCH: std::cell::RefCell<SortScratch> = Default::default();
++    static SORT_SCRATCH: std::cell::RefCell<Option<SortScratch>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// `f32::total_cmp`'s order as an unsigned integer's.
+@@ -1943,7 +1947,8 @@ mod tests {
+                 ));
+                 tints.push(50);
+ 
+-                let sides = SORT_SCRATCH.with_borrow_mut(|scratch| {
++                let sides = SORT_SCRATCH.with_borrow_mut(|slot| {
++                    let scratch = slot.get_or_insert_with(SortScratch::default);
+                     sort_with(
+                         &mut solid,
+                         &mut tints,
+@@ -2002,7 +2007,8 @@ mod tests {
+                 solid.extend(plus_x_quad(plane_x + 2.0, 0.0, 1.0, 0.0, 1.0, flag | 60));
+                 tints.push(60);
+ 
+-                let sides = SORT_SCRATCH.with_borrow_mut(|scratch| {
++                let sides = SORT_SCRATCH.with_borrow_mut(|slot| {
++                    let scratch = slot.get_or_insert_with(SortScratch::default);
+                     sort_with(
+                         &mut solid,
+                         &mut tints,
+diff --git a/crates/horizon-client-render/src/settings.rs b/crates/horizon-client-render/src/settings.rs
+index 8528dc5..542eaaf 100644
+--- a/crates/horizon-client-render/src/settings.rs
++++ b/crates/horizon-client-render/src/settings.rs
+@@ -526,7 +526,7 @@ impl Settings {
+         for (i, source) in SOUND_SOURCES.iter().enumerate() {
+             volumes[i] = f.double(&format!("soundCategory_{source}")) as f32;
+         }
+-        Self {
++        let mut settings = Self {
+             fov: f.int("fov") as f32,
+             render_distance: f.int("renderDistance"),
+             simulation_distance: f.int("simulationDistance"),
+@@ -624,7 +624,17 @@ impl Settings {
+             resource_packs: f.list("resourcePacks"),
+             keys,
+             file: f,
++        };
++        #[cfg(target_os = "android")]
++        {
++            // Vanilla's default is 120 FPS and VSync presents with Fifo, which pins the loop to
++            // the display's refresh. The Android launcher wants the renderer's real rate, so
++            // start unlimited (260 is vanilla's "unlimited") with VSync off; the in-game option
++            // can still lower it, and the next launch restores these.
++            settings.max_fps = 260;
++            settings.vsync = false;
+         }
++        settings
+     }
+     /// `Options.createInformation`: what the server learns about this player.
+     pub fn client_information(&self, view_distance: i8) -> ClientInformation {
+diff --git a/crates/horizon-client-render/src/skins.rs b/crates/horizon-client-render/src/skins.rs
+index cb02f18..02ffa63 100644
+--- a/crates/horizon-client-render/src/skins.rs
++++ b/crates/horizon-client-render/src/skins.rs
+@@ -126,10 +126,10 @@ impl<K: Eq + std::hash::Hash, V> SkinMemo<K, V> {
+     }
+ }
+ thread_local! {
+-    static UNPACKED: std::cell::RefCell<SkinMemo<(String, u8), Textures>> =
+-        std::cell::RefCell::default();
+-    static LOCATIONS: std::cell::RefCell<SkinMemo<(String, String), String>> =
+-        std::cell::RefCell::default();
++    static UNPACKED: std::cell::RefCell<Option<SkinMemo<(String, u8), Textures>>> =
++        const { std::cell::RefCell::new(None) };
++    static LOCATIONS: std::cell::RefCell<Option<SkinMemo<(String, String), String>>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// [`unpack`] with [`texture_uris`], remembered by the payload. A frame resolves every drawn
+@@ -139,11 +139,14 @@ pub fn unpack_known(value: &str, signature: Signature) -> Textures {
+         return unpack(value, signature, texture_uris());
+     }
+     let key = (value.to_owned(), signature as u8);
+-    if let Some(textures) = UNPACKED.with_borrow(|known| known.get(&key).cloned()) {
++    if let Some(textures) =
++        UNPACKED.with_borrow(|known| known.as_ref().and_then(|known| known.get(&key).cloned()))
++    {
+         return textures;
+     }
+     let textures = unpack(value, signature, texture_uris());
+     UNPACKED.with_borrow_mut(|known| {
++        let known = known.get_or_insert_with(SkinMemo::default);
+         let cached = textures.clone();
+         let bytes = key.0.capacity()
+             + [&cached.skin, &cached.cape, &cached.elytra]
+@@ -896,11 +899,14 @@ fn location(prefix: &str, hash: &str) -> String {
+         return location_of(prefix, hash);
+     }
+     let key = (prefix.to_owned(), hash.to_owned());
+-    if let Some(known) = LOCATIONS.with_borrow(|known| known.get(&key).cloned()) {
++    if let Some(known) =
++        LOCATIONS.with_borrow(|known| known.as_ref().and_then(|known| known.get(&key).cloned()))
++    {
+         return known;
+     }
+     let out = location_of(prefix, hash);
+     LOCATIONS.with_borrow_mut(|known| {
++        let known = known.get_or_insert_with(SkinMemo::default);
+         let cached = out.clone();
+         let bytes = key.0.capacity() + key.1.capacity() + cached.capacity();
+         known.remember(key, cached, bytes);
+@@ -1861,8 +1867,8 @@ mod tests {
+     #[test]
+     fn cached_skins_bound_obsolete_string_allocations() {
+         use super::{LOCATIONS, SKIN_MEMO_BYTES, Signature, Textures, UNPACKED};
+-        UNPACKED.with_borrow_mut(|memo| *memo = Default::default());
+-        LOCATIONS.with_borrow_mut(|memo| *memo = Default::default());
++        UNPACKED.with_borrow_mut(|memo| *memo = None);
++        LOCATIONS.with_borrow_mut(|memo| *memo = None);
+         // Each rejected payload fits Property's 32767 UTF-16-unit network limit.
+         let padding = "\u{0800}".repeat(32759);
+         let mut first = String::new();
+diff --git a/crates/horizon-client/src/android_input.rs b/crates/horizon-client/src/android_input.rs
+new file mode 100644
+index 0000000..f8bc939
+--- /dev/null
++++ b/crates/horizon-client/src/android_input.rs
+@@ -0,0 +1,181 @@
++//! The launcher's touch HUD input ring (see `HorizonInputRing.kt`).
++#![cfg(target_os = "android")]
++
++use std::os::unix::fs::FileExt;
++use std::sync::Mutex;
++use std::sync::OnceLock;
++use std::time::Duration;
++
++#[derive(Clone, Debug)]
++pub enum Event {
++    Look { dx: f32, dy: f32 },
++    Mouse { button: u8, pressed: bool },
++    Key { glfw: u16, pressed: bool },
++    Pointer { x: f32, y: f32, down: bool },
++    Text(String),
++}
++
++static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
++static WAKER: OnceLock<winit::event_loop::EventLoopProxy<()>> = OnceLock::new();
++
++const WRITE_INDEX: u64 = 0;
++const READ_INDEX: u64 = 4;
++const IME_INDEX: u64 = 8;
++/// 0 before the client has said anything, 1 while a screen is open, 2 during gameplay. The HUD
++/// shows its drawn pointer only unless this is 2.
++const GUI_INDEX: u64 = 12;
++const SLOTS: u64 = 64;
++const STRIDE: u64 = 24;
++const CAPACITY: u32 = 32;
++const TYPE_LOOK: i32 = 1;
++const TYPE_MOUSE: i32 = 2;
++const TYPE_KEY: i32 = 3;
++const TYPE_POINTER: i32 = 4;
++const TYPE_TEXT: i32 = 5;
++
++pub fn set_waker(proxy: winit::event_loop::EventLoopProxy<()>) {
++    let _ = WAKER.set(proxy);
++}
++
++fn wake() {
++    if let Some(proxy) = WAKER.get() {
++        let _ = proxy.send_event(());
++    }
++}
++
++/// Tell the HUD whether a screen is open, so its drawn pointer appears in menus only.
++pub fn set_gui_wanted(gui: bool) {
++    use std::sync::atomic::{AtomicU8, Ordering};
++    static LAST: AtomicU8 = AtomicU8::new(0);
++    let wanted = if gui { 1_u8 } else { 2_u8 };
++    if LAST.load(Ordering::Relaxed) == wanted {
++        return;
++    }
++    let Some(path) = std::env::var_os("HORIZON_INPUT_FILE").filter(|value| !value.is_empty())
++    else {
++        return;
++    };
++    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
++        return;
++    };
++    if file
++        .write_all_at(&u32::from(wanted).to_le_bytes(), GUI_INDEX)
++        .is_ok()
++    {
++        LAST.store(wanted, Ordering::Relaxed);
++    }
++}
++
++pub fn set_ime_wanted(want: bool) {
++    let Some(path) = std::env::var_os("HORIZON_INPUT_FILE").filter(|value| !value.is_empty())
++    else {
++        return;
++    };
++    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
++        return;
++    };
++    let _ = file.write_all_at(&(if want { 1_u32 } else { 0_u32 }).to_le_bytes(), IME_INDEX);
++}
++
++pub fn install() {
++    use std::sync::Once;
++    static INSTALL: Once = Once::new();
++    INSTALL.call_once(|| {
++        let Some(path) = std::env::var_os("HORIZON_INPUT_FILE").filter(|value| !value.is_empty())
++        else {
++            println!("horizon: no HORIZON_INPUT_FILE; touch input disabled");
++            return;
++        };
++        let path = std::path::PathBuf::from(path);
++        println!("horizon: input ring at {path:?}");
++        let _ = std::thread::Builder::new()
++            .name("horizon-touch".to_owned())
++            .spawn(move || read_ring(&path));
++    });
++}
++
++pub fn take() -> Vec<Event> {
++    std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|poison| poison.into_inner()))
++}
++
++fn read_ring(path: &std::path::Path) {
++    let mut opened = false;
++    loop {
++        // Read-write: the read index is the acknowledgement the HUD's writer waits for.
++        if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(path) {
++            if !opened {
++                opened = true;
++                println!("horizon: input ring opened");
++            }
++            read_once(&file);
++        }
++        std::thread::sleep(Duration::from_millis(4));
++    }
++}
++
++fn read_once(file: &std::fs::File) {
++    let mut header = [0_u8; 8];
++    if file.read_exact_at(&mut header, WRITE_INDEX).is_err() {
++        return;
++    }
++    let write = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
++    let read = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
++    if write == read {
++        return;
++    }
++    let oldest = write.saturating_sub(CAPACITY);
++    let start = read.max(oldest);
++    if start >= write {
++        return;
++    }
++    let mut events = Vec::with_capacity((write - start) as usize);
++    let mut slot = [0_u8; STRIDE as usize];
++    for index in start..write {
++        let offset = SLOTS + (u64::from(index) % u64::from(CAPACITY)) * STRIDE;
++        if file.read_exact_at(&mut slot, offset).is_err() {
++            break;
++        }
++        let kind = i32::from_le_bytes([slot[0], slot[1], slot[2], slot[3]]);
++        let p1 = i32::from_le_bytes([slot[4], slot[5], slot[6], slot[7]]);
++        let p2 = i32::from_le_bytes([slot[8], slot[9], slot[10], slot[11]]);
++        let p3 = i32::from_le_bytes([slot[12], slot[13], slot[14], slot[15]]);
++        let f1 = f32::from_le_bytes([slot[16], slot[17], slot[18], slot[19]]);
++        let f2 = f32::from_le_bytes([slot[20], slot[21], slot[22], slot[23]]);
++        let event = match kind {
++            TYPE_LOOK => Event::Look { dx: f1, dy: f2 },
++            TYPE_MOUSE => Event::Mouse {
++                button: u8::try_from(p1).unwrap_or(0),
++                pressed: p2 != 0,
++            },
++            TYPE_KEY => Event::Key {
++                glfw: u16::try_from(p1).unwrap_or(0),
++                pressed: p3 != 0,
++            },
++            TYPE_POINTER => Event::Pointer {
++                x: f1,
++                y: f2,
++                down: p1 != 0,
++            },
++            TYPE_TEXT => {
++                let bytes = &slot[4..];
++                let length = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
++                Event::Text(String::from_utf8_lossy(&bytes[..length]).into_owned())
++            }
++            _ => continue,
++        };
++        events.push(event);
++    }
++    let _ = file.write_at(&write.to_le_bytes(), READ_INDEX);
++    {
++        use std::sync::atomic::{AtomicUsize, Ordering};
++        static READ: AtomicUsize = AtomicUsize::new(0);
++        let n = READ.fetch_add(1, Ordering::Relaxed);
++        if n < 30 {
++            println!("horizon: input read {} event(s) (write={write} read={read})", events.len());
++        }
++    }
++    let mut queue = EVENTS.lock().unwrap_or_else(|poison| poison.into_inner());
++    queue.extend(events);
++    drop(queue);
++    wake();
++}
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index b89c962..b3790cd 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -22,13 +22,20 @@ impl Startup {
+ /// and resource marker metadata only: no logging, account loading, mods or worker threads.
+ /// Account IO, cwd changes and command registration remain in Options::read, after leases.
+ pub fn prepare() -> Startup {
++    #[cfg(target_os = "android")]
++    crate::android_input::install();
+     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+     horizon_mod_package::holder::enter();
+     game::exit_if_supervisor_is_gone();
+     let result: crate::Result<_> = (|| {
+-        let mut command = std::process::Command::new(std::env::current_exe()?);
+-        command.args(std::env::args_os().skip(1));
+-        let launch = LaunchArguments::for_command(&command)?;
++        #[cfg(target_os = "android")]
++        let launch = crate::platform::android_launch_arguments()?;
++        #[cfg(not(target_os = "android"))]
++        let launch = {
++            let mut command = std::process::Command::new(std::env::current_exe()?);
++            command.args(std::env::args_os().skip(1));
++            LaunchArguments::for_command(&command)?
++        };
+         let options = game::Options::validate(launch.clone())?;
+         Ok((launch, options))
+     })();
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 3f45b77..b5eeefe 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9970,6 +9970,12 @@ impl Game<'_> {
+                     self.client_quit.set(ClientQuit::ShuttingDown);
+                 }
+                 WindowEvent::Focused(focused) => {
++                    // Android gives window focus to whichever window is on top (the HUD dialog,
++                    // the soft keyboard), while touch input still reaches the game through
++                    // `android_input`. Treating that as a lost window would run
++                    // `pauseIfInactive` and leave the pause menu without input.
++                    #[cfg(target_os = "android")]
++                    let focused = true;
+                     self.focused = focused;
+                     if !focused {
+                         self.capture(false);
+@@ -10194,6 +10200,10 @@ impl Game<'_> {
+                     self.observe_fullscreen();
+                 }
+                 WindowEvent::Focused(focused) => {
++                    // See the other arm: Android's window focus follows the topmost window, not
++                    // the game's input. The touch ring remains the game's.
++                    #[cfg(target_os = "android")]
++                    let focused = true;
+                     self.focused = focused;
+                     self.focus_lost = (!focused).then(Instant::now);
+                     if focused {
+diff --git a/crates/horizon-client/src/game/administration/commands/players.rs b/crates/horizon-client/src/game/administration/commands/players.rs
+index 05f2022..d97fba3 100644
+--- a/crates/horizon-client/src/game/administration/commands/players.rs
++++ b/crates/horizon-client/src/game/administration/commands/players.rs
+@@ -386,7 +386,8 @@ mod name_memo {
+     }
+ 
+     thread_local! {
+-        static KEPT: RefCell<FxHashMap<u128, Kept>> = RefCell::new(FxHashMap::default());
++        static KEPT: RefCell<Option<FxHashMap<u128, Kept>>> =
++            const { RefCell::new(None) };
+     }
+ 
+     /// Whether the memo may answer: no mod listens to the name-format hook.
+@@ -397,7 +398,7 @@ mod name_memo {
+     /// The text kept for this name, UUID and team look.
+     pub(super) fn kept(name: &str, uuid: u128, team: Option<&Team>) -> Option<Text> {
+         KEPT.with_borrow(|kept| {
+-            let k = kept.get(&uuid)?;
++            let k = kept.as_ref()?.get(&uuid)?;
+             (k.name == name && Look::is(k.look.as_ref(), team)).then(|| k.text.clone())
+         })
+     }
+@@ -405,6 +406,7 @@ mod name_memo {
+     /// Keeps `text` as the chat name of this name, UUID and team look.
+     pub(super) fn keep(name: &str, uuid: u128, team: Option<&Team>, text: &Text) {
+         KEPT.with_borrow_mut(|kept| {
++            let kept = kept.get_or_insert_with(FxHashMap::default);
+             if kept.len() >= KEPT_MAX && !kept.contains_key(&uuid) {
+                 kept.clear();
+             }
+diff --git a/crates/horizon-client/src/game/blocks/cauldron_interactions.rs b/crates/horizon-client/src/game/blocks/cauldron_interactions.rs
+index 699ed84..bf0d814 100644
+--- a/crates/horizon-client/src/game/blocks/cauldron_interactions.rs
++++ b/crates/horizon-client/src/game/blocks/cauldron_interactions.rs
+@@ -11,7 +11,7 @@ pub(super) struct Callback {
+ }
+ pub(super) type Table = Dispatcher<Callback>;
+ thread_local! {
+-    static TABLE: RefCell<Arc<Table>> = RefCell::new(Arc::new(Table::default()));
++    static TABLE: RefCell<Option<Arc<Table>>> = const { RefCell::new(None) };
+ }
+ /// Share the reentry boundary between authoritative and predicted decisions.
+ pub(super) fn enter_decision() -> Option<Active> {
+@@ -22,13 +22,17 @@ pub(super) fn enter_decision() -> Option<Active> {
+     }
+ }
+ pub(super) fn snapshot() -> Arc<Table> {
+-    TABLE.with_borrow(Arc::clone)
++    TABLE.with_borrow(|table| {
++        table
++            .as_ref()
++            .map_or_else(|| Arc::new(Table::default()), Arc::clone)
++    })
+ }
+ pub(super) fn clear() {
+     install(Arc::new(Table::default()));
+ }
+ pub(super) fn install(table: Arc<Table>) {
+-    TABLE.with_borrow_mut(|old| *old = table);
++    TABLE.with_borrow_mut(|old| *old = Some(table));
+ }
+ 
+ /// What a `register_to_all` or `register_tag_to_all` entry answers for.
+diff --git a/crates/horizon-client/src/game/blocks/dispenser.rs b/crates/horizon-client/src/game/blocks/dispenser.rs
+index 4bf5970..193d9cd 100644
+--- a/crates/horizon-client/src/game/blocks/dispenser.rs
++++ b/crates/horizon-client/src/game/blocks/dispenser.rs
+@@ -113,15 +113,26 @@ thread_local! {
+     /// that leave it unset on some paths (brush, TNT, honeycomb, chest).
+     /// Vanilla keeps one behaviour instance per item for the whole run, so
+     /// there the flag carries over from that item's previous dispense.
+-    static SUCCESS: std::cell::RefCell<std::collections::HashMap<&'static str, bool>> =
+-        std::cell::RefCell::new(std::collections::HashMap::new());
++    static SUCCESS: std::cell::RefCell<
++        Option<std::collections::HashMap<&'static str, bool>>,
++    > = const { std::cell::RefCell::new(None) };
+ }
+ fn set_success(behaviour: &'static str, success: bool) {
+-    SUCCESS.with(|s| s.borrow_mut().insert(behaviour, success));
++    SUCCESS.with(|s| {
++        s.borrow_mut()
++            .get_or_insert_with(std::collections::HashMap::new)
++            .insert(behaviour, success);
++    });
+ }
+ /// The level event `OptionalDispenseItemBehavior.playSound` plays for the flag.
+ fn optional_event(behaviour: &'static str) -> i32 {
+-    if SUCCESS.with(|s| s.borrow().get(behaviour).copied().unwrap_or(true)) {
++    if SUCCESS.with(|s| {
++        s.borrow()
++            .as_ref()
++            .and_then(|success| success.get(behaviour))
++            .copied()
++            .unwrap_or(true)
++    }) {
+         CLICK
+     } else {
+         FAIL
+diff --git a/crates/horizon-client/src/game/entities/explosion.rs b/crates/horizon-client/src/game/entities/explosion.rs
+index fb303fa..0ab5408 100644
+--- a/crates/horizon-client/src/game/entities/explosion.rs
++++ b/crates/horizon-client/src/game/entities/explosion.rs
+@@ -327,11 +327,15 @@ fn blast_cause(
+ }
+ 
+ thread_local! {
+-    /// Client-side randomness (explosion sound pitch), separate from the level random.
+-    static CLIENT_RANDOM: std::cell::RefCell<LegacyRandom> = std::cell::RefCell::new(LegacyRandom::new(0x5eed));
++    static CLIENT_RANDOM: std::cell::RefCell<Option<LegacyRandom>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ pub(super) fn client_float() -> f32 {
+-    CLIENT_RANDOM.with(|r| r.borrow_mut().next_float())
++    CLIENT_RANDOM.with(|r| {
++        r.borrow_mut()
++            .get_or_insert_with(|| LegacyRandom::new(0x5eed))
++            .next_float()
++    })
+ }
+ 
+ impl Game<'_> {
+diff --git a/crates/horizon-client/src/game/interface/gui_entity.rs b/crates/horizon-client/src/game/interface/gui_entity.rs
+index 24b974a..4055da4 100644
+--- a/crates/horizon-client/src/game/interface/gui_entity.rs
++++ b/crates/horizon-client/src/game/interface/gui_entity.rs
+@@ -44,7 +44,9 @@ struct Scratch {
+ }
+ 
+ thread_local! {
+-    static SCRATCH: RefCell<Scratch> = RefCell::default();
++    static SCRATCH: RefCell<Scratch> = const {
++        RefCell::new(Scratch { made: Vec::new(), verts: Vec::new(), quads: Vec::new() })
++    };
+ }
+ 
+ /// Full bright, as `renderEntityInInventory` draws (`LightTexture.FULL_BRIGHT`).
+diff --git a/crates/horizon-client/src/game/interface/ime.rs b/crates/horizon-client/src/game/interface/ime.rs
+index 19e500d..88b9e04 100644
+--- a/crates/horizon-client/src/game/interface/ime.rs
++++ b/crates/horizon-client/src/game/interface/ime.rs
+@@ -52,6 +52,8 @@ impl Game<'_> {
+             && let Some(window) = &self.window
+         {
+             window.set_ime_allowed(want);
++            #[cfg(target_os = "android")]
++            horizon_client::android_input::set_ime_wanted(want);
+             self.ime_allowed = want;
+             // The field lost the focus (or a new one took it): the composition
+             // and the candidate window's place belong to the old one.
+diff --git a/crates/horizon-client/src/game/interface/player_hooks.rs b/crates/horizon-client/src/game/interface/player_hooks.rs
+index da428e1..4c32677 100644
+--- a/crates/horizon-client/src/game/interface/player_hooks.rs
++++ b/crates/horizon-client/src/game/interface/player_hooks.rs
+@@ -159,10 +159,8 @@ impl SpriteStore for HookStore<'_, '_> {
+ }
+ 
+ thread_local! {
+-    /// The crates' meshes as the renderer takes them, by the mesh's address (each entry holds its
+-    /// mesh, so the address isn't reused); render thread only.
+-    static MESHES: std::cell::RefCell<FxHashMap<usize, (Arc<Mesh>, Arc<Part>)>> =
+-        Default::default();
++    static MESHES: std::cell::RefCell<Option<FxHashMap<usize, (Arc<Mesh>, Arc<Part>)>>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// The game's model of `mesh`, made once.
+@@ -184,6 +182,7 @@ fn part_of(mesh: &Arc<Mesh>) -> Arc<Part> {
+         }
+     }
+     MESHES.with_borrow_mut(|meshes| {
++        let meshes = meshes.get_or_insert_with(FxHashMap::default);
+         let (_, part_of) = meshes
+             .entry(Arc::as_ptr(mesh) as usize)
+             .or_insert_with(|| (mesh.clone(), Arc::new(part(mesh))));
+@@ -202,8 +201,9 @@ thread_local! {
+ /// Forgets the meshes no crate holds any more (once a frame).
+ fn forget_meshes() {
+     let _ = MESHES.try_with(|m| {
+-        m.borrow_mut()
+-            .retain(|_, (mesh, _)| Arc::strong_count(mesh) > 1)
++        if let Some(meshes) = m.borrow_mut().as_mut() {
++            meshes.retain(|_, (mesh, _)| Arc::strong_count(mesh) > 1);
++        }
+     });
+ }
+ 
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index c305044..3a19335 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -164,6 +164,42 @@ impl Game<'_> {
+         if self.lan_acting.is_some() {
+             return;
+         }
++        // Android has no system pointer to grab: the HUD sends absolute touches. Keep the game's
++        // pointer state as a desktop grab would leave it, or `apply_mouse_look` refuses every
++        // drag and the camera never turns.
++        #[cfg(target_os = "android")]
++        {
++            if !self.focused
++                || self.title.is_some()
++                || self.unclaimed_window
++                || self.scripted_run()
++                || self.server_packs.prompt.is_some()
++                || self.dialog_open()
++                || self.command_prompt.is_some()
++            {
++                return;
++            }
++            self.reset_inventory_clicks();
++            if !capture {
++                self.stop_mining();
++                self.studio.rmb_down = false;
++            }
++            self.agent_pointer = false;
++            if !self.keyboard_mouse {
++                self.captured = false;
++                self.capture_mode = None;
++                return;
++            }
++            if capture && !self.captured && self.screen != Screen::Mod {
++                self.restore_held_keys();
++            }
++            self.captured = capture;
++            self.capture_mode = capture.then_some(CursorGrabMode::Locked);
++            if capture {
++                self.mouse.set_ignore_first_move();
++            }
++            return;
++        }
+         // MouseHandler.grabMouse never captures an inactive window, and vanilla
+         // grabs only on `setScreen(null)`: the pack prompt and server dialogs
+         // are screens over the world that keep the pointer. The title screen is
+diff --git a/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs b/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs
+index 9f62ae8..0003060 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/player_cramming.rs
+@@ -47,7 +47,7 @@ struct MobBoxes {
+ }
+ 
+ thread_local! {
+-    static MOB_BOXES: RefCell<MobBoxes> = RefCell::default();
++    static MOB_BOXES: RefCell<Option<MobBoxes>> = const { RefCell::new(None) };
+ }
+ 
+ /// What the cramming check counts in a box: the pushable entities, and how many of them ride nothing.
+@@ -211,6 +211,7 @@ impl Game<'_> {
+         if self.mobs.len() > FEW_MOBS {
+             let stamp = self.mobs.stamp();
+             let near = MOB_BOXES.with_borrow_mut(|cache| {
++                let cache = cache.get_or_insert_with(MobBoxes::default);
+                 if cache.built.as_ref().is_none_or(|(s, _)| *s != stamp) {
+                     if cache.walked != Some(stamp) {
+                         cache.walked = Some(stamp);
+@@ -231,7 +232,11 @@ impl Game<'_> {
+                 for &j in &near {
+                     f(&self.mobs[j as usize]);
+                 }
+-                MOB_BOXES.with_borrow_mut(|cache| cache.near = near);
++                MOB_BOXES.with_borrow_mut(|cache| {
++                    if let Some(cache) = cache.as_mut() {
++                        cache.near = near;
++                    }
++                });
+                 return;
+             }
+         }
+diff --git a/crates/horizon-client/src/game/modding/native_mob_draw.rs b/crates/horizon-client/src/game/modding/native_mob_draw.rs
+index 1d5f6d2..de15af4 100644
+--- a/crates/horizon-client/src/game/modding/native_mob_draw.rs
++++ b/crates/horizon-client/src/game/modding/native_mob_draw.rs
+@@ -58,8 +58,7 @@ struct EntityFrame {
+ }
+ 
+ thread_local! {
+-    /// The frame being drawn on this thread.
+-    static FRAME: RefCell<EntityFrame> = RefCell::default();
++    static FRAME: RefCell<Option<EntityFrame>> = const { RefCell::new(None) };
+ }
+ 
+ /// Starts a frame's entity pass: asks once which render hooks have listeners, and
+@@ -73,6 +72,7 @@ pub(in crate::game) fn begin_entity_frame() {
+     };
+     let equipment = mod_api::__private::listened(HookId::RenderWornEquipment);
+     FRAME.with_borrow_mut(|frame| {
++        let frame = frame.get_or_insert_with(EntityFrame::default);
+         frame.listened = hooks;
+         frame.equipment = equipment;
+         frame.canceled.clear();
+@@ -192,12 +192,18 @@ impl Game<'_> {
+     /// Which of the four render hooks have listeners this frame (asked once, when the frame's
+     /// entity pass began): with none for a phase, nothing is posed or built for it per entity.
+     pub(super) fn mob_render_listened(&self) -> MobRenderHooks {
+-        FRAME.with_borrow(|frame| frame.listened)
++        FRAME.with_borrow(|frame| {
++            frame.as_ref().map_or_else(MobRenderHooks::default, |f| f.listened)
++        })
+     }
+     /// Whether a mod's pre hook canceled the drawing of entity `id` this frame: the later passes
+     /// (flames, name tags, shadows, leashes) leave it out too.
+     pub(in crate::game) fn render_canceled(&self, id: u32) -> bool {
+-        FRAME.with_borrow(|frame| !frame.canceled.is_empty() && frame.canceled.contains(&id))
++        FRAME.with_borrow(|frame| {
++            frame
++                .as_ref()
++                .is_some_and(|f| !f.canceled.is_empty() && f.canceled.contains(&id))
++        })
+     }
+     /// Whether this window's own player was canceled this frame.
+     pub(in crate::game) fn own_render_canceled(&self) -> bool {
+@@ -255,7 +261,9 @@ impl Game<'_> {
+             return Some(hidden);
+         }
+         let id = render_id(mob.id, local, self.own_entity_id());
+-        FRAME.with_borrow_mut(|frame| frame.canceled.insert(id));
++        FRAME.with_borrow_mut(|frame| {
++            frame.get_or_insert_with(EntityFrame::default).canceled.insert(id);
++        });
+         None
+     }
+     /// What the mods' `render_worn_equipment` left of what `mob` wears and holds, asked after
+@@ -269,7 +277,7 @@ impl Game<'_> {
+         partial: f32,
+     ) -> Option<render::EquipmentScope> {
+         // Every mob in view each frame: only when a mod listens.
+-        if !FRAME.with_borrow(|frame| frame.equipment) {
++        if !FRAME.with_borrow(|frame| frame.as_ref().is_some_and(|f| f.equipment)) {
+             return None;
+         }
+         let entity = mob_render(mob, render_id(mob.id, local, self.own_entity_id()), partial);
+diff --git a/crates/horizon-client/src/game/modding/native_shaders.rs b/crates/horizon-client/src/game/modding/native_shaders.rs
+index 9656eca..e8dd115 100644
+--- a/crates/horizon-client/src/game/modding/native_shaders.rs
++++ b/crates/horizon-client/src/game/modding/native_shaders.rs
+@@ -27,18 +27,25 @@ thread_local! {
+     // Loader outcomes survive renderer replacement; rejected files must not cause a rebuild loop.
+     // Each is the pack's files (`fingerprint`) and whether a version of the pack draws since:
+     // those files, or the last good ones before them (`remember_look`).
+-    static OUTCOMES: std::cell::RefCell<std::collections::HashMap<PathBuf, (Option<u64>, bool)>> =
+-        std::cell::RefCell::default();
++    static OUTCOMES: std::cell::RefCell<
++        Option<std::collections::HashMap<PathBuf, (Option<u64>, bool)>>,
++    > = const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// Whether a version of the pack at `path` draws since it was last looked at: `None` before
+ /// that.
+ pub(super) fn outcome(path: &Path) -> Option<bool> {
+-    OUTCOMES.with_borrow(|packs| packs.get(path).map(|(_, draws)| *draws))
++    OUTCOMES.with_borrow(|packs| {
++        packs.as_ref().and_then(|packs| packs.get(path)).map(|(_, draws)| *draws)
++    })
+ }
+ 
+ pub(super) fn remember(path: &Path, stamp: Option<u64>, draws: bool) {
+-    OUTCOMES.with_borrow_mut(|packs| packs.insert(path.to_owned(), (stamp, draws)));
++    OUTCOMES.with_borrow_mut(|packs| {
++        packs
++            .get_or_insert_with(std::collections::HashMap::new)
++            .insert(path.to_owned(), (stamp, draws));
++    });
+ }
+ 
+ /// Remembers a look at one of Horizon's own packs: its files were `taken`, or they failed
+@@ -56,7 +63,9 @@ pub(super) fn remember_look(
+ }
+ 
+ pub(super) fn refused(path: &Path, stamp: Option<u64>) -> bool {
+-    OUTCOMES.with_borrow(|packs| packs.get(path) == Some(&(stamp, false)))
++    OUTCOMES.with_borrow(|packs| {
++        packs.as_ref().is_some_and(|packs| packs.get(path) == Some(&(stamp, false)))
++    })
+ }
+ 
+ #[derive(Default)]
+diff --git a/crates/horizon-client/src/game/modding/native_world_read.rs b/crates/horizon-client/src/game/modding/native_world_read.rs
+index 2136e15..acd1f69 100644
+--- a/crates/horizon-client/src/game/modding/native_world_read.rs
++++ b/crates/horizon-client/src/game/modding/native_world_read.rs
+@@ -27,7 +27,8 @@ pub(super) enum NativeBlockReadError {
+ 
+ thread_local! {
+     // Like the key-to-state mapping, this snapshot belongs to the thread resolving the world.
+-    static BLOCK_TAGS: std::cell::RefCell<std::collections::HashMap<String, std::collections::HashSet<BlockKey>>> = Default::default();
++    static BLOCK_TAGS: std::cell::RefCell<Option<std::collections::HashMap<String, std::collections::HashSet<BlockKey>>>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// Bind the world's merged tags alongside its block mappings, including the resource-only case.
+@@ -51,13 +52,13 @@ pub(super) fn prepare_block_tags(
+ pub(super) fn install_block_tags(
+     tags: std::collections::HashMap<String, std::collections::HashSet<BlockKey>>,
+ ) {
+-    BLOCK_TAGS.with(|snapshot| *snapshot.borrow_mut() = tags);
++    BLOCK_TAGS.with(|snapshot| *snapshot.borrow_mut() = Some(tags));
+ }
+ 
+ #[cfg(test)]
+ pub(in crate::game) fn installed_block_tag_snapshot()
+ -> std::collections::HashMap<String, std::collections::HashSet<BlockKey>> {
+-    BLOCK_TAGS.with(|snapshot| snapshot.borrow().clone())
++    BLOCK_TAGS.with(|snapshot| snapshot.borrow().clone().unwrap_or_default())
+ }
+ 
+ /// One availability check, one tag-name lookup and one API key membership test.
+@@ -68,8 +69,8 @@ pub(super) fn block_in_tag(block: BlockKey, tag: &str) -> Option<bool> {
+     Some(BLOCK_TAGS.with(|snapshot| {
+         snapshot
+             .borrow()
+-            .get(tag.as_ref())
+-            .is_some_and(|set| set.contains(&block))
++            .as_ref()
++            .is_some_and(|tags| tags.get(tag.as_ref()).is_some_and(|set| set.contains(&block)))
+     }))
+ }
+ 
+diff --git a/crates/horizon-client/src/game/network/lan_entities.rs b/crates/horizon-client/src/game/network/lan_entities.rs
+index dceec8e..43050db 100644
+--- a/crates/horizon-client/src/game/network/lan_entities.rs
++++ b/crates/horizon-client/src/game/network/lan_entities.rs
+@@ -604,7 +604,7 @@ impl Game<'_> {
+         // Only this level's displays: the others are kept for their own level's pass.
+         KEPT_DISPLAYS.with(|kept| {
+             let mut kept = kept.borrow_mut();
+-            let Some(kept) = kept.get_mut(&self.dim) else {
++            let Some(kept) = kept.get_or_insert_with(Default::default).get_mut(&self.dim) else {
+                 return;
+             };
+             if kept.len() > self.others.len() + 64 {
+@@ -634,7 +634,7 @@ impl Game<'_> {
+         let registry = std::ptr::from_ref(self.pack.assets.registry) as usize;
+         KEPT_DISPLAYS.with(|kept| {
+             let mut kept = kept.borrow_mut();
+-            let kept = kept.entry(self.dim).or_default();
++            let kept = kept.get_or_insert_with(Default::default).entry(self.dim).or_default();
+             let same =
+                 |k: &KeptDisplay| k.registry == registry && k.kind == e.kind && k.tag == *tag;
+             if let Some(k) = kept.get(&id).filter(|k| same(k)) {
+@@ -672,9 +672,9 @@ struct KeptDisplay {
+     item: Option<horizon_client::items::ItemStack>,
+ }
+ thread_local! {
+-    static KEPT_DISPLAYS: std::cell::RefCell<
++    static KEPT_DISPLAYS: std::cell::RefCell<Option<
+         horizon_client::fast_hash::FxHashMap<super::Dim, horizon_client::fast_hash::FxHashMap<u32, KeptDisplay>>,
+-    > = Default::default();
++    >> = const { std::cell::RefCell::new(None) };
+ }
+ 
+ impl Game<'_> {
+diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
+index fafff78..5fbdb25 100644
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -187,6 +187,9 @@ impl Options {
+         let installation_side = launch.installation_side();
+         let jar_side = launch.jar_side();
+         let LaunchArguments { context, rest } = launch;
++        #[cfg(target_os = "android")]
++        let sibling = std::path::PathBuf::from("/");
++        #[cfg(not(target_os = "android"))]
+         let sibling = std::env::current_exe()?
+             .parent()
+             .ok_or("missing executable directory")?
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index b7450f5..d270fab 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -36,7 +36,7 @@ pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {
+         return result;
+     }
+     let mut app = app_hook::app_for(game);
+-    let result = EventLoop::new()?.run_app(&mut app);
++    let result = crate::platform::event_loop()?.run_app(&mut app);
+     game = app.into_game();
+     narrator::stop();
+     leave_fullscreen_after(&result, &mut game.settings);
+@@ -257,6 +257,8 @@ impl Loading {
+         self.ui_at = Some(Instant::now());
+     }
+     pub(super) fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
++        #[cfg(target_os = "android")]
++        self.poll_android_input(event_loop);
+         // The loop may run once more after exit(): keep the first error, the
+         // one that ended loading.
+         if self.error.is_some() {
+@@ -298,6 +300,43 @@ impl Loading {
+         }
+         event_loop.set_control_flow(ControlFlow::Poll);
+     }
++
++    #[cfg(target_os = "android")]
++    fn poll_android_input(&mut self, event_loop: &ActiveEventLoop) {
++        // The loading menu is a screen: its buttons need the pointer.
++        crate::android_input::set_gui_wanted(true);
++        let events = crate::android_input::take();
++        if events.is_empty() {
++            return;
++        }
++        let Some(id) = self.window.as_ref().map(|window| window.id()) else {
++            return;
++        };
++        let device = winit::event::DeviceId::dummy();
++        for event in events {
++            match event {
++                crate::android_input::Event::Pointer { x, y, down: _ } => {
++                    self.window_event(event_loop, id, WindowEvent::CursorMoved {
++                        device_id: device,
++                        position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
++                    });
++                }
++                crate::android_input::Event::Mouse { button, pressed } => {
++                    let button = match button {
++                        0 => MouseButton::Left, 1 => MouseButton::Right,
++                        2 => MouseButton::Middle, _ => continue,
++                    };
++                    self.window_event(event_loop, id, WindowEvent::MouseInput {
++                        device_id: device,
++                        state: if pressed { ElementState::Pressed } else { ElementState::Released },
++                        button,
++                    });
++                }
++                _ => {}
++            }
++        }
++    }
++
+     pub(super) fn draw(&mut self) {
+         let Some(size) = self
+             .renderer
+diff --git a/crates/horizon-client/src/game/runtime/no_resources.rs b/crates/horizon-client/src/game/runtime/no_resources.rs
+index dfb8aa9..ea917a5 100644
+--- a/crates/horizon-client/src/game/runtime/no_resources.rs
++++ b/crates/horizon-client/src/game/runtime/no_resources.rs
+@@ -42,7 +42,7 @@ pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<(
+         error: None,
+     };
+ 
+-    EventLoop::new()?.run_app(&mut app)?;
++    crate::platform::event_loop()?.run_app(&mut app)?;
+     app.error.map_or(Ok(()), Err)
+ }
+ 
+diff --git a/crates/horizon-client/src/game/runtime/resource_loader.rs b/crates/horizon-client/src/game/runtime/resource_loader.rs
+index 1bd52bc..0a1d9c0 100644
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -305,7 +305,7 @@ pub(super) fn run_loading(
+         error: None,
+     };
+     let mut app = App::Loading(Box::new(loading));
+-    let result = EventLoop::new()?.run_app(&mut app);
++    let result = crate::platform::event_loop()?.run_app(&mut app);
+     narrator::stop();
+     match &mut app {
+         // Ready: splitscreen around P1's game.
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+index 81404e4..0e007ac 100644
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -578,6 +578,182 @@ impl Game<'_> {
+     }
+ }
+ 
++#[cfg(target_os = "android")]
++impl Game<'_> {
++    fn poll_android_input(&mut self, event_loop: &ActiveEventLoop) {
++        // The HUD draws its pointer only while a screen is open, never over gameplay.
++        crate::android_input::set_gui_wanted(
++            self.screen != Screen::Playing || self.title.is_some(),
++        );
++        let events = crate::android_input::take();
++        if events.is_empty() {
++            return;
++        }
++        {
++            use std::sync::atomic::{AtomicUsize, Ordering};
++            static POLLS: AtomicUsize = AtomicUsize::new(0);
++            if POLLS.fetch_add(1, Ordering::Relaxed) < 30 {
++                println!("horizon: poll {} touch event(s)", events.len());
++            }
++        }
++        let Some(id) = self.window.as_ref().map(|window| window.id()) else {
++            return;
++        };
++        // A touch is proof the game is in front: recover the input focus even if Android reported
++        // a focus loss for one of our dialogs (see the `Focused` arms in `game.rs`).
++        if !self.focused {
++            ApplicationHandler::window_event(
++                self,
++                event_loop,
++                id,
++                WindowEvent::Focused(true),
++            );
++        }
++        let device = DeviceId::dummy();
++        for event in events {
++            match event {
++                crate::android_input::Event::Pointer { x, y, down: _ } => {
++                    ApplicationHandler::window_event(self, event_loop, id, WindowEvent::CursorMoved {
++                        device_id: device,
++                        position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
++                    });
++                }
++                crate::android_input::Event::Mouse { button, pressed } => {
++                    let button = match button {
++                        0 => MouseButton::Left,
++                        1 => MouseButton::Right,
++                        2 => MouseButton::Middle,
++                        _ => continue,
++                    };
++                    ApplicationHandler::window_event(self, event_loop, id, WindowEvent::MouseInput {
++                        device_id: device,
++                        state: if pressed { ElementState::Pressed } else { ElementState::Released },
++                        button,
++                    });
++                }
++                crate::android_input::Event::Look { dx, dy } => {
++                    if self.screen == Screen::Playing && self.focused {
++                        self.note_input(
++                            input_trace::InputOrigin::User,
++                            input_trace::TraceKind::Motion { x: f64::from(dx), y: f64::from(dy) },
++                        );
++                        self.mouse.on_move(0.0, 0.0, f64::from(dx), f64::from(dy), true, true);
++                        self.last_input = Instant::now();
++                    }
++                }
++                crate::android_input::Event::Key { glfw, pressed } => self.android_key(event_loop, glfw, pressed),
++                crate::android_input::Event::Text(text) => {
++                    ApplicationHandler::window_event(self, event_loop, id, WindowEvent::Ime(winit::event::Ime::Commit(text.into())));
++                }
++            }
++        }
++    }
++
++    fn android_key(&mut self, event_loop: &ActiveEventLoop, glfw: u16, pressed: bool) {
++        let Some((physical, logical)) = android_key(glfw) else {
++            println!("horizon: key {glfw} has no Android mapping");
++            return;
++        };
++        {
++            use std::sync::atomic::{AtomicUsize, Ordering};
++            static KEYS: AtomicUsize = AtomicUsize::new(0);
++            if KEYS.fetch_add(1, Ordering::Relaxed) < 40 {
++                println!(
++                    "horizon: key {glfw} pressed={pressed} playing={} focused={}",
++                    self.screen == Screen::Playing,
++                    self.focused
++                );
++            }
++        }
++        let PhysicalKey::Code(code) = physical else {
++            return;
++        };
++        // The HUD has no `ModifiersChanged`; keep the state a held modifier key would set.
++        use winit::keyboard::{KeyCode, ModifiersState};
++        let modifier = match code {
++            KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(ModifiersState::SHIFT),
++            KeyCode::ControlLeft | KeyCode::ControlRight => Some(ModifiersState::CONTROL),
++            KeyCode::AltLeft | KeyCode::AltRight => Some(ModifiersState::ALT),
++            KeyCode::SuperLeft | KeyCode::SuperRight => Some(ModifiersState::SUPER),
++            _ => None,
++        };
++        if let Some(modifier) = modifier {
++            if pressed {
++                self.modifiers.insert(modifier);
++            } else {
++                self.modifiers.remove(modifier);
++            }
++        }
++        let Some(id) = self.window.as_ref().map(|window| window.id()) else {
++            return;
++        };
++        // Feed the same event a physical keyboard produces: shortcuts, screens, text fields,
++        // debug keys and the mod hooks all see it exactly as on desktop.
++        let event = winit::event::KeyEvent::synthetic(
++            physical,
++            logical,
++            None,
++            if pressed {
++                ElementState::Pressed
++            } else {
++                ElementState::Released
++            },
++            false,
++        );
++        ApplicationHandler::window_event(
++            self,
++            event_loop,
++            id,
++            WindowEvent::KeyboardInput {
++                device_id: DeviceId::dummy(),
++                event,
++                is_synthetic: false,
++            },
++        );
++    }
++}
++
++#[cfg(target_os = "android")]
++fn android_key(glfw: u16) -> Option<(PhysicalKey, winit::keyboard::Key)> {
++    use winit::keyboard::{Key, KeyCode, NativeKey};
++    const LETTERS: [KeyCode; 26] = [
++        KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE,
++        KeyCode::KeyF, KeyCode::KeyG, KeyCode::KeyH, KeyCode::KeyI, KeyCode::KeyJ,
++        KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM, KeyCode::KeyN, KeyCode::KeyO,
++        KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyT,
++        KeyCode::KeyU, KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY,
++        KeyCode::KeyZ,
++    ];
++    const DIGITS: [KeyCode; 10] = [
++        KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4,
++        KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9,
++    ];
++    let code = match glfw {
++        32 => KeyCode::Space,
++        48..=57 => DIGITS[usize::from(glfw - 48)],
++        65..=90 => LETTERS[usize::from(glfw - 65)],
++        256 => KeyCode::Escape, 257 => KeyCode::Enter, 258 => KeyCode::Tab,
++        259 => KeyCode::Backspace, 260 => KeyCode::Insert, 261 => KeyCode::Delete,
++        262 => KeyCode::ArrowRight, 263 => KeyCode::ArrowLeft, 264 => KeyCode::ArrowDown,
++        265 => KeyCode::ArrowUp, 266 => KeyCode::PageUp, 267 => KeyCode::PageDown,
++        268 => KeyCode::Home, 269 => KeyCode::End,
++        290..=299 => match glfw - 290 {
++            0 => KeyCode::F1, 1 => KeyCode::F2, 2 => KeyCode::F3, 3 => KeyCode::F4,
++            4 => KeyCode::F5, 5 => KeyCode::F6, 6 => KeyCode::F7, 7 => KeyCode::F8,
++            8 => KeyCode::F9, _ => KeyCode::F10,
++        },
++        340 => KeyCode::ShiftLeft, 341 => KeyCode::ControlLeft, 342 => KeyCode::AltLeft,
++        343 => KeyCode::SuperLeft, 344 => KeyCode::ShiftRight, 345 => KeyCode::ControlRight,
++        346 => KeyCode::AltRight, 347 => KeyCode::SuperRight,
++        _ => return None,
++    };
++    let logical = match glfw {
++        48..=57 | 65..=90 => Key::Character(char::from(u8::try_from(glfw).ok()?).to_string().into()),
++        _ => Key::Unidentified(NativeKey::Unidentified),
++    };
++    Some((PhysicalKey::Code(code), logical))
++}
++
+ impl ApplicationHandler for Game<'_> {
+     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+         if self.window.is_some() {
+@@ -733,6 +909,8 @@ impl ApplicationHandler for Game<'_> {
+         }
+     }
+     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
++        #[cfg(target_os = "android")]
++        self.poll_android_input(event_loop);
+         self.idle(event_loop);
+     }
+     /// The application is ending. On macOS, Quit (Cmd+Q) ends it through
+diff --git a/crates/horizon-client/src/join_seq/visibility.rs b/crates/horizon-client/src/join_seq/visibility.rs
+index 4299785..ab3e757 100644
+--- a/crates/horizon-client/src/join_seq/visibility.rs
++++ b/crates/horizon-client/src/join_seq/visibility.rs
+@@ -1,7 +1,7 @@
+ //! Snapshot visibility of owners temporarily absent from their resident storage.
+ //! Independent of residency producers: a sink holds no Game or entity roster.
+ use std::sync::{
+-    Arc, Mutex,
++    Arc, Mutex, OnceLock,
+     atomic::{AtomicUsize, Ordering},
+ };
+ 
+@@ -9,11 +9,18 @@ thread_local! {
+     /// Unsettled passes opened on this game thread, including parked levels and
+     /// unbound owners. Lending and save admission both start on the owning thread;
+     /// another game's render or simulation cannot block it.
+-    static PASSES: Arc<AtomicUsize> = Arc::default();
++    static PASSES: OnceLock<Arc<AtomicUsize>> = const { OnceLock::new() };
++}
++
++fn passes() -> Arc<AtomicUsize> {
++    PASSES.with(|slot| Arc::clone(slot.get_or_init(|| Arc::new(AtomicUsize::new(0)))))
+ }
+ 
+ pub fn passes_settled() -> bool {
+-    PASSES.with(|passes| passes.load(Ordering::Acquire) == 0)
++    PASSES.with(|slot| {
++        slot.get()
++            .is_none_or(|passes| passes.load(Ordering::Acquire) == 0)
++    })
+ }
+ 
+ /// Lexical obligation for rows held outside their authoritative storage.
+@@ -21,10 +28,9 @@ pub fn passes_settled() -> bool {
+ pub struct PassLease(Arc<AtomicUsize>);
+ impl PassLease {
+     pub fn enter() -> Self {
+-        PASSES.with(|passes| {
+-            passes.fetch_add(1, Ordering::Relaxed);
+-            Self(Arc::clone(passes))
+-        })
++        let passes = passes();
++        passes.fetch_add(1, Ordering::Relaxed);
++        Self(passes)
+     }
+ }
+ impl Drop for PassLease {
+diff --git a/crates/horizon-client/src/lib.rs b/crates/horizon-client/src/lib.rs
+index 34a4578..816f050 100644
+--- a/crates/horizon-client/src/lib.rs
++++ b/crates/horizon-client/src/lib.rs
+@@ -7,6 +7,8 @@ pub use horizon_client_lib::carrier_store;
+ pub use horizon_client_lib::*;
+ #[doc(hidden)]
+ pub mod entry;
++#[cfg(target_os = "android")]
++pub mod android_input;
+ 
+ // The game's allocator lives in the library, not the executable: the prebuilt game (arismoko/horizon#589) is this crate as a
+ // dylib, and the allocator must be the one its code and the mods' executable share. The Windows and macOS archives
+@@ -17,6 +19,7 @@ pub mod entry;
+ static ALLOCATOR: horizon_threads::GameAllocator = horizon_threads::GAME_ALLOCATOR;
+ pub mod game;
+ pub mod orb_limits;
++pub mod platform;
+ pub mod server_impulse;
+ 
+ #[cfg(test)]
+diff --git a/crates/horizon-client/src/mobs/equip_source.rs b/crates/horizon-client/src/mobs/equip_source.rs
+index ba78353..e36dd9d 100644
+--- a/crates/horizon-client/src/mobs/equip_source.rs
++++ b/crates/horizon-client/src/mobs/equip_source.rs
+@@ -2,22 +2,29 @@
+ use super::decision::EquipStamp;
+ use crate::items::ItemStack;
+ use std::{cell::RefCell, collections::HashMap, ops::Deref};
+-thread_local! { static SOURCES: RefCell<HashMap<usize,Option<EquipStamp>>> = RefCell::default(); }
++thread_local! {
++    static SOURCES: RefCell<Option<HashMap<usize, Option<EquipStamp>>>> =
++        const { RefCell::new(None) };
++}
+ pub(super) fn publish(address: usize, stamp: Option<EquipStamp>) {
+     SOURCES.with(|sources| {
+-        sources.borrow_mut().insert(address, stamp);
++        sources.borrow_mut().get_or_insert_with(HashMap::new).insert(address, stamp);
+     });
+ }
+ pub(super) fn forget(address: usize) {
+     SOURCES.with(|sources| {
+-        sources.borrow_mut().remove(&address);
++        if let Some(map) = sources.borrow_mut().as_mut() {
++            map.remove(&address);
++        }
+     });
+ }
+ pub fn source_stamp(stack: &ItemStack) -> Option<EquipStamp> {
+     source_stamp_at(stack as *const _ as usize).flatten()
+ }
+ pub fn source_stamp_at(address: usize) -> Option<Option<EquipStamp>> {
+-    SOURCES.with(|sources| sources.borrow().get(&address).copied())
++    SOURCES.with(|sources| {
++        sources.borrow().as_ref().and_then(|map| map.get(&address)).copied()
++    })
+ }
+ /// A frozen menu input. It cannot hand out mutable stack references.
+ pub struct EquipInput {
+diff --git a/crates/horizon-client/src/mobs/living/section_writes.rs b/crates/horizon-client/src/mobs/living/section_writes.rs
+index 705eac9..121b16d 100644
+--- a/crates/horizon-client/src/mobs/living/section_writes.rs
++++ b/crates/horizon-client/src/mobs/living/section_writes.rs
+@@ -58,7 +58,9 @@ struct State {
+ }
+ 
+ thread_local! {
+-    static STATE: RefCell<State> = RefCell::new(State::default());
++    static STATE: RefCell<State> = const {
++        RefCell::new(State { enabled: false, writes: std::collections::VecDeque::new() })
++    };
+ }
+ 
+ /// Start collecting writes for one lifted creature tick.
+diff --git a/crates/horizon-client/src/mobs/path.rs b/crates/horizon-client/src/mobs/path.rs
+index 8af0cbb..87b1bb2 100644
+--- a/crates/horizon-client/src/mobs/path.rs
++++ b/crates/horizon-client/src/mobs/path.rs
+@@ -494,7 +494,8 @@ impl FinderBuffers {
+ }
+ 
+ thread_local! {
+-    static TLS_BUFFERS: std::cell::RefCell<FinderBuffers> = std::cell::RefCell::new(FinderBuffers::new());
++    static TLS_BUFFERS: std::cell::RefCell<Option<FinderBuffers>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ /// One pathfinding query: the node arena, open set and per-query caches.
+@@ -528,7 +529,8 @@ pub struct Finder<'a, 'w> {
+ impl<'a, 'w> Drop for Finder<'a, 'w> {
+     fn drop(&mut self) {
+         TLS_BUFFERS.with(|cell| {
+-            if let Ok(mut buf) = cell.try_borrow_mut() {
++            if let Ok(mut slot) = cell.try_borrow_mut() {
++                let buf = slot.get_or_insert_with(FinderBuffers::new);
+                 self.nodes.clear();
+                 self.index.clear();
+                 self.heap.clear();
+@@ -618,7 +620,8 @@ fn resolve_bb_mask(
+ impl<'a, 'w> Finder<'a, 'w> {
+     pub fn new(w: &'a MobWorld<'w>, mob: &'a PathMob, eval: Evaluator) -> Self {
+         let (nodes, index, heap, types, statics, collisions) = TLS_BUFFERS.with(|cell| {
+-            if let Ok(mut buf) = cell.try_borrow_mut() {
++            if let Ok(mut slot) = cell.try_borrow_mut() {
++                let buf = slot.get_or_insert_with(FinderBuffers::new);
+                 buf.clear();
+                 (
+                     std::mem::take(&mut buf.nodes),
+diff --git a/crates/horizon-client/src/mobs/villager_client.rs b/crates/horizon-client/src/mobs/villager_client.rs
+index 06d1762..eff9a45 100644
+--- a/crates/horizon-client/src/mobs/villager_client.rs
++++ b/crates/horizon-client/src/mobs/villager_client.rs
+@@ -51,11 +51,14 @@ impl ProfessionVisuals {
+ }
+ 
+ thread_local! {
+-    static VISUALS: std::cell::RefCell<ProfessionVisuals> = std::cell::RefCell::new(ProfessionVisuals::build(&ResolvedProfessions::vanilla(), &VillagerHats::default()));
++    static VISUALS: std::cell::RefCell<Option<ProfessionVisuals>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ 
+ pub fn install(table: &ResolvedProfessions, hats: &VillagerHats) {
+-    VISUALS.with(|cache| *cache.borrow_mut() = ProfessionVisuals::build(table, hats));
++    VISUALS.with(|cache| {
++        *cache.borrow_mut() = Some(ProfessionVisuals::build(table, hats));
++    });
+ }
+ 
+ fn slot(state: &ProfessionState) -> Option<usize> {
+@@ -68,7 +71,10 @@ fn slot(state: &ProfessionState) -> Option<usize> {
+ 
+ pub(super) fn texture(state: &ProfessionState, zombie: bool) -> Option<Cow<'static, str>> {
+     VISUALS.with(|cache| {
+-        let cache = cache.borrow();
++        let mut cache = cache.borrow_mut();
++        let cache = cache.get_or_insert_with(|| {
++            ProfessionVisuals::build(&ResolvedProfessions::vanilla(), &VillagerHats::default())
++        });
+         let visual = cache.slots.get(slot(state)?)?;
+         Some(
+             if zombie {
+@@ -85,7 +91,10 @@ pub(super) fn texture(state: &ProfessionState, zombie: bool) -> Option<Cow<'stat
+ /// `noHatModel` because the profession's hat covers the type's.
+ pub(super) fn type_hat_shown(state: &ProfessionState, zombie: bool, variant: u8) -> bool {
+     VISUALS.with(|cache| {
+-        let cache = cache.borrow();
++        let mut cache = cache.borrow_mut();
++        let cache = cache.get_or_insert_with(|| {
++            ProfessionVisuals::build(&ResolvedProfessions::vanilla(), &VillagerHats::default())
++        });
+         let Some(visual) = slot(state).and_then(|slot| cache.slots.get(slot)) else {
+             return true;
+         };
+@@ -110,11 +119,13 @@ pub(super) fn interned(args: std::fmt::Arguments) -> Cow<'static, str> {
+ fn interned_impl(args: std::fmt::Arguments, bounded: bool) -> Cow<'static, str> {
+     use std::fmt::Write;
+     thread_local! {
+-        static NAMES: std::cell::RefCell<(String, crate::fast_hash::FxHashSet<&'static str>)> =
+-            std::cell::RefCell::default();
++        static NAMES: std::cell::RefCell<Option<(String, crate::fast_hash::FxHashSet<&'static str>)>> =
++            const { std::cell::RefCell::new(None) };
+     }
+     NAMES.with(|names| {
+-        let (buffer, set) = &mut *names.borrow_mut();
++        let mut names = names.borrow_mut();
++        let (buffer, set) = names
++            .get_or_insert_with(|| (String::new(), crate::fast_hash::FxHashSet::default()));
+         buffer.clear();
+         let _ = buffer.write_fmt(args);
+         if let Some(name) = set.get(buffer.as_str()) {
+diff --git a/crates/horizon-client/src/motion.rs b/crates/horizon-client/src/motion.rs
+index febd7fd..4d5a861 100644
+--- a/crates/horizon-client/src/motion.rs
++++ b/crates/horizon-client/src/motion.rs
+@@ -2025,19 +2025,20 @@ impl MotionWorld<'_, '_, '_> {
+     fn effects_from_blocks(&mut self, pass: BlockPass) -> Result<()> {
+         use horizon_world::entity_move::MovementRecord;
+         thread_local! {
+-            static SCRATCH: std::cell::RefCell<(
++            static SCRATCH: std::cell::RefCell<Option<(
+                 Vec<MovementRecord>,
+                 crate::fast_hash::FxHashSet<i64>,
+                 mod_api::InsideEffects,
+-            )> = std::cell::RefCell::new((
+-                Vec::new(),
+-                crate::fast_hash::FxHashSet::default(),
+-                mod_api::InsideEffects::default(),
+-            ));
++            )>> = const { std::cell::RefCell::new(None) };
+         }
+         let damage_only = pass != BlockPass::Client;
+         let (mut movements, mut visited, mut effects) = SCRATCH.with(|cell| {
+             let mut s = cell.borrow_mut();
++            let s = s.get_or_insert_with(|| (
++                Vec::new(),
++                crate::fast_hash::FxHashSet::default(),
++                mod_api::InsideEffects::default(),
++            ));
+             (
+                 std::mem::take(&mut s.0),
+                 std::mem::take(&mut s.1),
+@@ -2057,11 +2058,11 @@ impl MotionWorld<'_, '_, '_> {
+                 if self.0.capacity() <= 256 && self.1.capacity() <= 256 {
+                     SCRATCH.with(|cell| {
+                         let mut s = cell.borrow_mut();
+-                        *s = (
++                        *s = Some((
+                             std::mem::take(&mut self.0),
+                             std::mem::take(&mut self.1),
+                             std::mem::take(&mut self.2),
+-                        );
++                        ));
+                     });
+                 }
+             }
+diff --git a/crates/horizon-client/src/parallel.rs b/crates/horizon-client/src/parallel.rs
+index 4a91be8..bf30dc2 100644
+--- a/crates/horizon-client/src/parallel.rs
++++ b/crates/horizon-client/src/parallel.rs
+@@ -282,11 +282,18 @@ pub static OWN_RANDOM_TEST: std::sync::atomic::AtomicBool =
+ /// How many threads a phase may share its work among: `horizon-threads`' count (at most 8) while
+ /// the parallel tick is on, else 1.
+ pub fn lanes() -> usize {
+-    if parallel_tick() > 0 {
+-        horizon_threads::worker_count().clamp(1, 8)
+-    } else {
++    #[cfg(target_os = "android")]
++    {
+         1
+     }
++    #[cfg(not(target_os = "android"))]
++    {
++        if parallel_tick() > 0 {
++            horizon_threads::worker_count().clamp(1, 8)
++        } else {
++            1
++        }
++    }
+ }
+ 
+ /// The pool, made the first time a phase or a frame shares its work: one thread fewer than a
+@@ -418,11 +425,18 @@ impl FrameGate {
+ /// (`horizon_client::par::FramePool::lanes`, handed over by [`hand_to_frames`]): the helpers and
+ /// the render thread while `FrameGate` is open, else 1.
+ pub fn frame_lanes() -> usize {
+-    if FrameGate::now().open() {
+-        horizon_threads::sizing::for_pool(horizon_threads::sizing::Pool::TickHelper) + 1
+-    } else {
++    #[cfg(target_os = "android")]
++    {
+         1
+     }
++    #[cfg(not(target_os = "android"))]
++    {
++        if FrameGate::now().open() {
++            horizon_threads::sizing::for_pool(horizon_threads::sizing::Pool::TickHelper) + 1
++        } else {
++            1
++        }
++    }
+ }
+ 
+ /// Hands a window's frames the helpers for their long loops (`horizon_client::par::extend_frame`),
+diff --git a/crates/horizon-client/src/perf_overlay.rs b/crates/horizon-client/src/perf_overlay.rs
+index d48532a..a20b75a 100644
+--- a/crates/horizon-client/src/perf_overlay.rs
++++ b/crates/horizon-client/src/perf_overlay.rs
+@@ -12,7 +12,8 @@ const HISTORY: usize = 160;
+ const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+ 
+ thread_local! {
+-    static OVERLAY_GLYPH_SCRATCH: RefCell<HudGlyphScratch> = RefCell::new(HudGlyphScratch::new());
++    static OVERLAY_GLYPH_SCRATCH: RefCell<Option<HudGlyphScratch>> =
++        const { RefCell::new(None) };
+ }
+ 
+ struct StackStr<const N: usize> {
+@@ -143,6 +144,7 @@ impl FrameGraph {
+         );
+         OVERLAY_GLYPH_SCRATCH.with(|cell| {
+             let mut scratch = cell.borrow_mut();
++            let scratch = scratch.get_or_insert_with(HudGlyphScratch::new);
+             for (i, &line) in lines.iter().enumerate() {
+                 let color = if i == 0 {
+                     rgba(255, 255, 255, 255)
+@@ -156,18 +158,18 @@ impl FrameGraph {
+                     4.0 + i as f32 * 10.0,
+                     color,
+                     true,
+-                    &mut scratch,
++                    scratch,
+                 );
+             }
+             let grey = rgba(200, 200, 200, 255);
+             let y = 4.0 + lines.len() as f32 * 10.0;
+             let mut tx = x + 3.0;
+             for (&(label, value), &(lw, vw, sw)) in times.iter().zip(&time_widths) {
+-                batch.text_with_scratch(atlas, label, tx, y, grey, true, &mut scratch);
++                batch.text_with_scratch(atlas, label, tx, y, grey, true, scratch);
+                 tx += lw + sw;
+-                batch.text_with_scratch(atlas, value, tx - vw, y, grey, true, &mut scratch);
++                batch.text_with_scratch(atlas, value, tx - vw, y, grey, true, scratch);
+             }
+-            batch.text_with_scratch(atlas, " ms", tx, y, grey, true, &mut scratch);
++            batch.text_with_scratch(atlas, " ms", tx, y, grey, true, scratch);
+         });
+         if mode != Overlay::Graph {
+             return;
+diff --git a/crates/horizon-client/src/platform.rs b/crates/horizon-client/src/platform.rs
+new file mode 100644
+index 0000000..02151e9
+--- /dev/null
++++ b/crates/horizon-client/src/platform.rs
+@@ -0,0 +1,73 @@
++//! Startup details that differ by platform.
++#![cfg_attr(not(target_os = "android"), allow(unused))]
++
++#[cfg(target_os = "android")]
++use std::sync::OnceLock;
++#[cfg(target_os = "android")]
++use winit::platform::android::activity::AndroidApp;
++
++#[cfg(target_os = "android")]
++static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
++
++#[cfg(target_os = "android")]
++pub fn install_android_app(app: AndroidApp) {
++    let _ = ANDROID_APP.set(app);
++}
++
++pub fn event_loop() -> Result<winit::event_loop::EventLoop<()>, winit::error::EventLoopError> {
++    #[cfg(target_os = "android")]
++    {
++        use winit::platform::android::EventLoopBuilderExtAndroid;
++        let mut builder = winit::event_loop::EventLoop::builder();
++        builder.with_android_app(
++            ANDROID_APP
++                .get()
++                .cloned()
++                .expect("android_main must install the AndroidApp before the game starts"),
++        );
++        let event_loop = builder.build()?;
++        crate::android_input::set_waker(event_loop.create_proxy());
++        Ok(event_loop)
++    }
++    #[cfg(not(target_os = "android"))]
++    {
++        winit::event_loop::EventLoop::new()
++    }
++}
++
++#[cfg(target_os = "android")]
++pub fn android_launch_arguments()
++-> crate::Result<horizon_mod_package::selection::LaunchArguments> {
++    use std::path::{Path, PathBuf};
++
++    let var = |name: &str| {
++        std::env::var_os(name)
++            .filter(|value| !value.is_empty())
++            .map(PathBuf::from)
++    };
++    let home = var("HORIZON_HOME").ok_or_else(|| {
++        std::io::Error::new(
++            std::io::ErrorKind::NotFound,
++            "HORIZON_HOME is not set; the launcher passes it before loading libmain.so",
++        )
++    })?;
++    let game_dir = var("HORIZON_GAME_DIR").unwrap_or_else(|| home.join("game"));
++    let resources = var("HORIZON_RESOURCES").unwrap_or_else(|| home.join("resources"));
++
++    let mut args = Vec::new();
++    for (flag, value) in [
++        ("--resources", resources),
++        ("--game-dir", game_dir),
++        ("--home", home),
++    ] {
++        args.push(flag.to_owned());
++        args.push(value.to_string_lossy().into_owned());
++    }
++    horizon_mod_package::selection::LaunchArguments::parse(
++        args.into_iter(),
++        Path::new("/"),
++        Path::new("/"),
++        None,
++    )
++    .map_err(|error| Box::new(error) as Box<dyn std::error::Error>)
++}
+diff --git a/crates/horizon-command/src/item.rs b/crates/horizon-command/src/item.rs
+index 70e9d10..d7ae4a8 100644
+--- a/crates/horizon-command/src/item.rs
++++ b/crates/horizon-command/src/item.rs
+@@ -2434,12 +2434,16 @@ fn predicate_grammar() -> Grammar<IV> {
+ }
+ 
+ thread_local! {
+-    static PREDICATE: Grammar<IV> = predicate_grammar();
++    static PREDICATE: std::cell::RefCell<Option<Grammar<IV>>> =
++        const { std::cell::RefCell::new(None) };
+ }
+ /// ItemPredicateArgument.parse.
+ pub fn parse_predicate(reader: &mut Reader, reg: &Registries) -> CmdResult<ItemInput> {
+     let start = reader.cursor;
+-    let result = PREDICATE.with(|g| g.parse_for_commands_with(reader, Some(reg)))?;
++    let result = PREDICATE.with_borrow_mut(|g| {
++        g.get_or_insert_with(predicate_grammar)
++            .parse_for_commands_with(reader, Some(reg))
++    })?;
+     let IV::List(items) = result else {
+         return Err(CommandError::tr_at("argument.id.invalid", &[], reader));
+     };
+@@ -2459,7 +2463,10 @@ pub fn parse_predicate(reader: &mut Reader, reg: &Registries) -> CmdResult<ItemI
+ }
+ /// ItemPredicateArgument.listSuggestions.
+ pub fn suggest_predicate(builder: &mut SuggestionsBuilder, reg: &Registries) {
+-    PREDICATE.with(|g| g.parse_for_suggestions_with(builder, Some(reg)));
++    PREDICATE.with_borrow_mut(|g| {
++        g.get_or_insert_with(predicate_grammar)
++            .parse_for_suggestions_with(builder, Some(reg));
++    });
+ }
+ 
+ /// `LodestoneTracker.CODEC`: optional GlobalPos and a strict optional boolean.
+diff --git a/crates/horizon-core/src/nbt.rs b/crates/horizon-core/src/nbt.rs
+index 4ae1c40..4c02aa9 100644
+--- a/crates/horizon-core/src/nbt.rs
++++ b/crates/horizon-core/src/nbt.rs
+@@ -40,7 +40,8 @@ impl From<&str> for JavaString {
+ /// without allocating a key every time.
+ fn with_key<R>(key: &str, f: impl FnOnce(&JavaString) -> R) -> R {
+     thread_local! {
+-        static KEY: std::cell::RefCell<JavaString> = Default::default();
++        static KEY: std::cell::RefCell<JavaString> =
++            const { std::cell::RefCell::new(JavaString(Vec::new())) };
+     }
+     KEY.with_borrow_mut(|units| {
+         units.0.clear();
+diff --git a/crates/horizon-guest-stack/src/lib.rs b/crates/horizon-guest-stack/src/lib.rs
+index f6d7579..f7d67cc 100644
+--- a/crates/horizon-guest-stack/src/lib.rs
++++ b/crates/horizon-guest-stack/src/lib.rs
+@@ -222,7 +222,7 @@ pub fn prepare_main() {
+     }
+ }
+ 
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ fn prepare() -> std::io::Result<()> {
+     // Executable link settings reserve the same stack on Windows and macOS.
+     inspect_current().map_err(std::io::Error::other)
+@@ -293,6 +293,11 @@ fn prepare() -> std::io::Result<()> {
+         .exec())
+ }
+ 
++#[cfg(target_os = "android")]
++fn prepare() -> std::io::Result<()> {
++    inspect_current().map_err(std::io::Error::other)
++}
++
+ /// Refuse guest entry when the calling thread's stack reservation is too small.
+ /// Cache the platform query once per thread and stack (`run_main` may switch the main thread's);
+ /// the hot path reads only thread-local state.
+@@ -312,7 +317,7 @@ const REQUIRED: usize = GUEST_STACK_BYTES + HOST_HEADROOM;
+ 
+ /// A refusal naming what was measured. Leaked once per refusing thread: `check_current` keeps it
+ /// for the thread's life.
+-#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
++#[cfg(any(any(target_os = "linux", target_os = "android"), target_vendor = "apple", windows))]
+ fn refuse(why: String) -> Result<(), &'static str> {
+     Err(Box::leak(
+         format!("GuestStackUnavailable: {why}").into_boxed_str(),
+@@ -320,12 +325,12 @@ fn refuse(why: String) -> Result<(), &'static str> {
+ }
+ 
+ /// A refusal where nothing could be measured: the reason, and the requirement.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn unmeasured(why: &str) -> Result<(), &'static str> {
+     refuse(format!("{why}; needs {} KiB", REQUIRED / 1024))
+ }
+ 
+-#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
++#[cfg(any(any(target_os = "linux", target_os = "android"), target_vendor = "apple", windows))]
+ fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {
+     refuse(format!(
+         "the calling thread has {} KiB of stack, needs {} KiB ({measured_by})",
+@@ -337,7 +342,7 @@ fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {
+ fn inspect_current() -> Result<(), &'static str> {
+     #[cfg(all(
+         target_arch = "x86_64",
+-        any(target_vendor = "apple", all(test, target_os = "linux"))
++        any(target_vendor = "apple", all(test, any(target_os = "linux", target_os = "android")))
+     ))]
+     {
+         // On a stack on_new_stack allocated, its bounds are known: no platform query describes it.
+@@ -355,7 +360,7 @@ fn inspect_current() -> Result<(), &'static str> {
+             };
+         }
+     }
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     {
+         // SAFETY: gettid only reads this thread's id.
+         let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+@@ -454,15 +459,15 @@ fn inspect_current() -> Result<(), &'static str> {
+             return too_small(high - low, "GetCurrentThreadStackLimits");
+         }
+     }
+-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
++    #[cfg(not(any(any(target_os = "linux", target_os = "android"), target_vendor = "apple", windows)))]
+     return Err("GuestStackUnavailable: stack inspection is unsupported on this platform");
+-    #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
++    #[cfg(any(any(target_os = "linux", target_os = "android"), target_vendor = "apple", windows))]
+     Ok(())
+ }
+ 
+ /// Whether the caller is the main thread (its thread id is the process id); `None` when the
+ /// thread-id query failed (a negative result, as under a seccomp filter that refuses it).
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn is_main_thread(tid: libc::c_long, pid: libc::c_long) -> Option<bool> {
+     (tid >= 0).then_some(tid == pid)
+ }
+@@ -472,7 +477,7 @@ fn is_main_thread(tid: libc::c_long, pid: libc::c_long) -> Option<bool> {
+ /// the mapping below it from `/proc/self/maps`, and where the arguments and environment end (the
+ /// initial stack pointer, `startstack`) from `/proc/self/stat`. The answer doesn't depend on how
+ /// deep the caller is, so `check_current` may cache it. Returns the room and what bounds it.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn main_thread_room() -> Result<(usize, String), String> {
+     let mut limit = libc::rlimit {
+         rlim_cur: 0,
+@@ -523,7 +528,7 @@ fn main_thread_room() -> Result<(usize, String), String> {
+ 
+ /// `startstack`, field 28 of `/proc/self/stat`. The fields after the command name, which ends at
+ /// the last ')', start at field 3.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn start_stack(stat: &[u8]) -> Option<usize> {
+     let after_name = &stat[stat.iter().rposition(|&byte| byte == b')')? + 1..];
+     std::str::from_utf8(after_name)
+@@ -538,7 +543,7 @@ fn start_stack(stat: &[u8]) -> Option<usize> {
+ /// its own end), so `below <= address < end`; `None` also when a row before it is malformed or out
+ /// of order. The path field must be exactly the pseudo-name: a file may be called
+ /// `/opt/horizon-[stack]`. Mapped file names need not be UTF-8, so the rows are read as bytes.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn stack_row(maps: &[u8], address: usize) -> Option<(usize, usize)> {
+     let mut below = 0;
+     for line in maps
+@@ -563,7 +568,7 @@ fn stack_row(maps: &[u8], address: usize) -> Option<(usize, usize)> {
+     None
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ #[derive(Debug, PartialEq)]
+ enum StackBound {
+     /// `RLIMIT_STACK`: mm/mmap.c `acct_stack_growth` counts the whole stack, top to lowest address.
+@@ -575,7 +580,7 @@ enum StackBound {
+ /// Room left below `used_from` on a stack whose top is `top`. The kernel lets the stack grow to
+ /// `soft_limit` bytes in all, the pages above `used_from` included, and never to within
+ /// `guard_gap` of the mapping that ends at `below`. The gap bounds only the mapping, not the limit.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn main_stack_room(
+     soft_limit: usize,
+     below: usize,
+diff --git a/crates/horizon-mod-runtime/src/attachments.rs b/crates/horizon-mod-runtime/src/attachments.rs
+index d9b0fa3..d4bb031 100644
+--- a/crates/horizon-mod-runtime/src/attachments.rs
++++ b/crates/horizon-mod-runtime/src/attachments.rs
+@@ -975,7 +975,8 @@ impl Attachments {
+     /// written without losing it.
+     fn check_namespace(&self, namespace: &str) -> Result<(), AttachmentError> {
+         thread_local! {
+-            static NAMESPACE: std::cell::RefCell<JavaString> = Default::default();
++            static NAMESPACE: std::cell::RefCell<JavaString> =
++                const { std::cell::RefCell::new(JavaString(Vec::new())) };
+         }
+         let invalid = self.raw.as_ref().is_some_and(|raw| {
+             NAMESPACE.with_borrow_mut(|key| {
+diff --git a/crates/horizon-mod-wasm/src/prepared.rs b/crates/horizon-mod-wasm/src/prepared.rs
+index c95a81c..2d34441 100644
+--- a/crates/horizon-mod-wasm/src/prepared.rs
++++ b/crates/horizon-mod-wasm/src/prepared.rs
+@@ -62,7 +62,9 @@ impl Slots {
+ // The key is host-local authority only; no engine pointer is sent to a guest.
+ type DecisionKey = (usize, usize);
+ thread_local! {
+-    static DECISIONS: std::cell::RefCell<std::collections::HashMap<DecisionKey,std::rc::Rc<crate::boundary::Prepared<'static>>>> = std::cell::RefCell::default();
++    static DECISIONS: std::cell::RefCell<
++        Option<std::collections::HashMap<DecisionKey, std::rc::Rc<crate::boundary::Prepared<'static>>>>,
++    > = const { std::cell::RefCell::new(None) };
+ }
+ pub(crate) fn lookup(
+     instance: usize,
+@@ -71,6 +73,7 @@ pub(crate) fn lookup(
+     DECISIONS.with(|decisions| {
+         decisions
+             .borrow()
++            .as_ref()?
+             .get(&(instance, stack as *const _ as usize))
+             .cloned()
+     })
+@@ -87,7 +90,13 @@ pub(crate) fn activate(
+     let key = (instance, stack as *const _ as usize);
+     let value = std::rc::Rc::new(prepared);
+     DECISIONS.with(|decisions| {
+-        assert!(decisions.borrow_mut().insert(key, value.clone()).is_none());
++        assert!(
++            decisions
++                .borrow_mut()
++                .get_or_insert_with(std::collections::HashMap::new)
++                .insert(key, value.clone())
++                .is_none()
++        );
+     });
+     DecisionLease { key, value }
+ }
+@@ -95,6 +104,9 @@ impl Drop for DecisionLease {
+     fn drop(&mut self) {
+         DECISIONS.with(|decisions| {
+             let mut decisions = decisions.borrow_mut();
++            let Some(decisions) = decisions.as_mut() else {
++                return;
++            };
+             if decisions
+                 .get(&self.key)
+                 .is_some_and(|current| std::rc::Rc::ptr_eq(current, &self.value))
+diff --git a/crates/horizon-optifine/src/cem/expr.rs b/crates/horizon-optifine/src/cem/expr.rs
+index f56bea3..26bce81 100644
+--- a/crates/horizon-optifine/src/cem/expr.rs
++++ b/crates/horizon-optifine/src/cem/expr.rs
+@@ -153,7 +153,7 @@ const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
+ 
+ thread_local! {
+     /// The unseeded `random()` sequence: every thread starts somewhere else, every launch too.
+-    static RANDOM: Cell<u64> = Cell::new(random_start());
++    static RANDOM: Cell<Option<u64>> = const { Cell::new(None) };
+ }
+ 
+ fn random_start() -> u64 {
+@@ -170,8 +170,15 @@ fn random(seed: Option<f32>) -> f32 {
+     let mut x = match seed {
+         Some(s) => u64::from(s.to_bits()).wrapping_mul(GOLDEN) ^ 0xD1B5_4A32_D192_ED03,
+         None => RANDOM.with(|s| {
+-            let v = s.get().wrapping_add(GOLDEN);
+-            s.set(v);
++            let v = s
++                .get()
++                .unwrap_or_else(|| {
++                    let v = random_start();
++                    s.set(Some(v));
++                    v
++                })
++                .wrapping_add(GOLDEN);
++            s.set(Some(v));
+             v
+         }),
+     };
+@@ -792,9 +799,9 @@ mod tests {
+     #[test]
+     fn branches_not_taken_are_not_evaluated() {
+         // A `random()` that runs advances the thread's sequence: replay it from one start.
+-        RANDOM.with(|s| s.set(12345));
++        RANDOM.with(|s| s.set(Some(12345)));
+         let first = value("random()");
+-        RANDOM.with(|s| s.set(12345));
++        RANDOM.with(|s| s.set(Some(12345)));
+         for (src, slots, want) in [
+             ("if(a, random(), b)", [0.0, 5.0], 5.0),
+             ("if(a > 1, random(), b > 1, random(), 4)", [0.0, 0.0], 4.0),
+diff --git a/crates/horizon-world/src/block_collision_scan.rs b/crates/horizon-world/src/block_collision_scan.rs
+index 453a1c2..614cd82 100644
+--- a/crates/horizon-world/src/block_collision_scan.rs
++++ b/crates/horizon-world/src/block_collision_scan.rs
+@@ -158,8 +158,8 @@ struct SectionFacts {
+ const MOVED_SHAPES: usize = 512;
+ type MovedShapes = [Option<(BlockPos, VoxelShape, VoxelShape)>; MOVED_SHAPES];
+ thread_local! {
+-    static MOVED_NON_FULL: std::cell::RefCell<Box<MovedShapes>> =
+-        std::cell::RefCell::new(Box::new(std::array::from_fn(|_| None)));
++    static MOVED_NON_FULL: std::cell::RefCell<Vec<Option<(BlockPos, VoxelShape, VoxelShape)>>> =
++        const { std::cell::RefCell::new(Vec::new()) };
+ }
+ 
+ /// `shape.moved(offset)` for a non-full `shape` at block `p`, keyed by position and exact
+@@ -186,6 +186,9 @@ fn moved_shape(p: BlockPos, offset: Vec3, shape: &VoxelShape) -> VoxelShape {
+         let Ok(mut cache) = cache.try_borrow_mut() else {
+             return shape.moved(offset);
+         };
++        if cache.len() != MOVED_SHAPES {
++            cache.resize_with(MOVED_SHAPES, || None);
++        }
+         if let Some((at, src, moved)) = &cache[slot]
+             && *at == p
+             && src.same_identity(shape)
+diff --git a/crates/horizon-world/src/worldgen/material_stage.rs b/crates/horizon-world/src/worldgen/material_stage.rs
+index a4f7cdc..9a7b054 100644
+--- a/crates/horizon-world/src/worldgen/material_stage.rs
++++ b/crates/horizon-world/src/worldgen/material_stage.rs
+@@ -23,7 +23,9 @@ use std::{cell::RefCell, sync::Arc};
+ 
+ thread_local! {
+     /// Reusable per-column block cache avoiding a 1.5 KiB Vec allocation per chunk.
+-    static COLUMN_CACHE: RefCell<ColumnCache> = RefCell::new(ColumnCache::default());
++    static COLUMN_CACHE: RefCell<ColumnCache> = const {
++        RefCell::new(ColumnCache { states: Vec::new(), kinds: Vec::new() })
++    };
+ }
+ 
+ pub(crate) fn release_scratch() {

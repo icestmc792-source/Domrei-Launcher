@@ -365,22 +365,73 @@ val initialAccount = bridge.selectedAccount
                         }
 
                         // 2. The pinned Minecraft files Horizon's prepare imports.
-                        val pinned = File(
-                            root,
-                            ".local/minecraft/$version/manifest.json",
+                        val pinnedResult = HorizonBaseProvisioner.ensurePinnedManifest(
+                            root = root,
+                            version = version,
+                            onProgress = { detail -> report(detail, 0.004f) },
                         )
-                        if (pinned.isFile) {
-                            val provision = HorizonBaseProvisioner.ensure(
-                                rootDir = bridge.instanceManager.rootDir,
-                                pinnedManifest = pinned,
-                                version = version,
-                                onProgress = { detail -> report(detail) },
+                        if (pinnedResult.isFailure) {
+                            reportFailure(
+                                pinnedResult.exceptionOrNull()?.message
+                                    ?: "pinned version file download failed",
                             )
-                            if (provision.isFailure) {
-                                reportFailure(provision.exceptionOrNull()?.message ?: "download failed")
-                                delay(2600L)
-                                return
-                            }
+                            delay(2600L)
+                            return
+                        }
+                        val provision = HorizonBaseProvisioner.ensure(
+                            rootDir = bridge.instanceManager.rootDir,
+                            pinnedManifest = pinnedResult.getOrThrow(),
+                            version = version,
+                            onProgress = { detail, fraction -> report(detail, 0.4f * fraction) },
+                        )
+                        if (provision.isFailure) {
+                            reportFailure(provision.exceptionOrNull()?.message ?: "download failed")
+                            delay(2600L)
+                            return
+                        }
+
+                        // 3. Horizon's own preparation: import, compile/run the Java exporters,
+                        //    copy sounds. It runs here, not in the activity, so the launcher's bar
+                        //    shows it; the activity then starts with the resources in place.
+                        val resources = File(HorizonLauncher.home(bridge.context), "resources")
+                        var prepareStage = "Preparing Minecraft $version"
+                        var prepareFraction = 0f
+                        fun reportPrepare() {
+                            report(
+                                prepareStage,
+                                0.4f + 0.6f * prepareFraction.coerceIn(0f, 1f),
+                            )
+                        }
+                        val java = effectiveJavaHome
+                        if (java.isNullOrBlank()) {
+                            reportFailure("Java 25 runtime is not available")
+                            delay(2600L)
+                            return
+                        }
+                        reportPrepare()
+                        val prepared = HorizonPrepare.run(
+                            context = bridge.context,
+                            root = root,
+                            minecraftDir = bridge.instanceManager.rootDir,
+                            pinnedManifest = pinnedResult.getOrThrow(),
+                            javaHome = java,
+                            version = version,
+                            resources = resources,
+                            onMessage = { detail ->
+                                prepareStage = detail
+                                reportPrepare()
+                            },
+                            onFraction = { fraction ->
+                                prepareFraction = fraction
+                                reportPrepare()
+                            },
+                        )
+                        if (prepared.isFailure) {
+                            reportFailure(
+                                prepared.exceptionOrNull()?.message ?: "Horizon prepare failed",
+                            )
+                            delay(2600L)
+                            return
                         }
 
                         ui.isPlayTransitionActive = false
@@ -393,6 +444,7 @@ val initialAccount = bridge.selectedAccount
                             instanceManager = bridge.instanceManager,
                             logManager = bridge.gameEngine.logManager,
                             javaHome = effectiveJavaHome,
+                            account = initialAccount,
                         )
                         return
                     }

@@ -34,7 +34,11 @@ internal class HorizonInputRing(file: File) {
         buffer.putInt(WRITE_INDEX, 0)
         buffer.putInt(READ_INDEX, 0)
         buffer.putInt(IME_INDEX, 0)
+        buffer.putInt(GUI_INDEX, 0)
+        HorizonLog.note("input ring ready: ${file.absolutePath}")
     }
+
+    private var loggedWrites = 0
 
     fun key(glfwKeyCode: Int, pressed: Boolean) {
         if (glfwKeyCode == 0) return
@@ -85,6 +89,9 @@ internal class HorizonInputRing(file: File) {
     /** Whether the client's focused text field is asking for the soft keyboard. */
     fun imeWanted(): Boolean = runCatching { buffer.getInt(IME_INDEX) != 0 }.getOrDefault(false)
 
+    /** Whether a screen is open: the drawn pointer belongs to menus, not to gameplay. */
+    fun guiWanted(): Boolean = runCatching { buffer.getInt(GUI_INDEX) != 2 }.getOrDefault(true)
+
     private fun writeText(bytes: ByteArray, start: Int, end: Int) {
         synchronized(lock) {
             val write = buffer.getInt(WRITE_INDEX)
@@ -121,6 +128,9 @@ internal class HorizonInputRing(file: File) {
             buffer.putFloat(slot + 20, f2)
             // The slot is written before its index, which is what the reader trusts.
             buffer.putInt(WRITE_INDEX, write + 1)
+            if (loggedWrites++ < 12) {
+                HorizonLog.note("input ring write ${write + 1} (type $type)")
+            }
         }
     }
 
@@ -129,6 +139,7 @@ internal class HorizonInputRing(file: File) {
         const val WRITE_INDEX = 0
         const val READ_INDEX = 4
         const val IME_INDEX = 8
+        const val GUI_INDEX = 12
         const val SLOTS = 64
         const val STRIDE = 24
         const val CAPACITY = 32
