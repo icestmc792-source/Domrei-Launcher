@@ -26,3 +26,9 @@ app/src/main/assets/horizon-root.zip
 .kotlin/
 gradle-8.11.1-bin.zip
 app/src/main/jniLibs/arm64-v8a/libhorizon_prepare.so
+
+# Vendored Horizon checkout: never its Cargo target dir. Its one source folder literally named
+# "build" (the mod API generator) is not a build output.
+horizon/target/
+!horizon/crates/horizon-mod-api-gen/src/build/
+!horizon/crates/horizon-mod-api-gen/src/build/**

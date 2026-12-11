@@ -13,13 +13,15 @@ app/src/main/assets/horizon-root.zip
 ## Rebuilding
 
 ```bash
-# 1. Source
-git clone --depth 1 https://github.com/horizon-rust/horizon.git horizon
+# 1. Source — the patched checkout is vendored in ./horizon, winit already included.
 cd horizon
-git apply /path/to/Domrei-Launcher/horizon-android-port/port.patch
-# winit 0.30.13 with `KeyEvent::synthetic`, used to inject the HUD's keys as real events.
-cargo fetch
-bash /path/to/Domrei-Launcher/horizon-android-port/vendor-winit.sh third_party/winit
+
+# To rebuild from a fresh upstream clone instead:
+#   git clone --depth 1 https://github.com/horizon-rust/horizon.git horizon
+#   cd horizon
+#   git apply ../horizon-android-port/port.patch
+#   cargo fetch
+#   bash ../horizon-android-port/vendor-winit.sh third_party/winit
 
 # 2. Toolchain (this checkout was built with rustc 1.100.1, NDK 27.3, API 26)
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
@@ -49,7 +51,7 @@ cp target/aarch64-linux-android/fast/horizon-prepare \
 Then build the APK with the checkout pointed at:
 
 ```bash
-./gradlew :app:assembleDebug :app:assembleRelease -PhorizonDir=/path/to/horizon -PhorizonVariant=fast
+./gradlew :app:assembleDebug -PhorizonDir=../horizon -PhorizonVariant=fast
 ```
 
 ## APK size
