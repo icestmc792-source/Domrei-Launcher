@@ -5,7 +5,6 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -35,7 +34,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import com.domrei.gameengine.controls.GameControlLayoutSummary
 import kotlin.math.abs
@@ -239,8 +237,6 @@ class GameSidebarOverlay(
     initialResolutionScale: Int,
     initialFpsEnabled: Boolean,
     initialControlsHidden: Boolean = false,
-    initialMouseMode: Boolean = false,
-    initialCursorSpeed: Int = 100,
     initialControlLayouts: List<GameControlLayoutSummary> = emptyList(),
     initialSelectedControlLayoutId: String = "",
     private val resolveResolutionPreview: (Int) -> Pair<Int, Int>,
@@ -248,8 +244,6 @@ class GameSidebarOverlay(
     private val onResolutionScaleCommitted: (Int) -> Unit,
     private val onFpsDisplayChanged: (Boolean) -> Unit,
     private val onControlsHiddenChanged: (Boolean) -> Unit = {},
-    private val onMouseModeChanged: (Boolean) -> Unit = {},
-    private val onCursorSpeedChanged: (Int) -> Unit = {},
     private val onControlLayoutSelected: (GameControlLayoutSummary) -> Unit = {},
 ) : FrameLayout(context) {
 
@@ -263,8 +257,6 @@ class GameSidebarOverlay(
     private var currentResolutionScale: Int = GameSidebarMath.clampResolutionScale(initialResolutionScale)
     private var fpsEnabled: Boolean = initialFpsEnabled
     private var controlsHidden: Boolean = initialControlsHidden
-    private var mouseMode: Boolean = initialMouseMode
-    private var cursorSpeed: Int = initialCursorSpeed.coerceIn(25, 200)
     private var controlLayouts: List<GameControlLayoutSummary> = initialControlLayouts
     private var selectedControlLayoutId: String = initialSelectedControlLayoutId
     private var controlsDropdownExpanded: Boolean = false
@@ -303,8 +295,6 @@ class GameSidebarOverlay(
     private val resolutionSlider: DomreiResolutionSlider
     private val fpsSwitchControl: SwitchRowHandle
     private val hideControlsSwitchControl: SwitchRowHandle
-    private val mouseSwitchControl: SwitchRowHandle
-    private val cursorSpeedLabel: TextView
     private val controlsDropdownCurrentView: TextView
     private val controlsDropdownChevronView: DropdownChevronView
     private val controlsDropdownRevealView: LinearLayout
@@ -521,77 +511,6 @@ class GameSidebarOverlay(
 
         controlsCard.addView(createHairlineDivider(topMarginDp = 7, bottomMarginDp = 7))
 
-        // Option 1b: A visible pointer, moved by dragging, clicking where it is.
-        mouseSwitchControl = createSwitchRow(titleRes = R.string.game_sidebar_mouse) {
-            mouseMode = !mouseMode
-            refreshSwitchVisuals(mouseSwitchControl, mouseMode, animate = true)
-            onMouseModeChanged(mouseMode)
-        }
-        controlsCard.addView(
-            mouseSwitchControl.rowView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-
-        val speedRow = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6), 0, 0)
-        }
-        val speedHeader = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val speedTitle = TextView(context).apply {
-            setText(R.string.game_sidebar_cursor_speed)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        cursorSpeedLabel = TextView(context).apply {
-            text = "$cursorSpeed%"
-            setTextColor(accentColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        speedHeader.addView(
-            speedTitle,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        speedHeader.addView(cursorSpeedLabel)
-        val speedSlider = SeekBar(context).apply {
-            max = 175
-            progress = cursorSpeed - 25
-            progressTintList = ColorStateList.valueOf(accentColor)
-            thumbTintList = ColorStateList.valueOf(accentColor)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    cursorSpeed = (value + 25).coerceIn(25, 200)
-                    cursorSpeedLabel.text = "$cursorSpeed%"
-                    onCursorSpeedChanged(cursorSpeed)
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {}
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {}
-            })
-        }
-        speedRow.addView(
-            speedHeader,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-        speedRow.addView(
-            speedSlider,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)),
-        )
-        controlsCard.addView(speedRow)
-        controlsCard.addView(createHairlineDivider(topMarginDp = 4, bottomMarginDp = 7))
-
         // Option 2: Dropdown Controls Layout selection (styled & animated like DomreiDropdownCard)
         val dropdownTrigger = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -688,7 +607,6 @@ class GameSidebarOverlay(
         updateResolutionReadout()
         refreshSwitchVisuals(fpsSwitchControl, fpsEnabled, animate = false)
         refreshSwitchVisuals(hideControlsSwitchControl, controlsHidden, animate = false)
-        refreshSwitchVisuals(mouseSwitchControl, mouseMode, animate = false)
         refreshControlsDropdownUi(animateChevron = false)
     }
 

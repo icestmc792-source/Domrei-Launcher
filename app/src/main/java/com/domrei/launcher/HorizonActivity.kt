@@ -20,10 +20,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.domrei.gameengine.GameSidebarEdge
-import com.domrei.gameengine.GameSidebarOverlay
+import com.domrei.launcher.hud.HorizonSidebarOverlay
 import com.domrei.gameengine.HyperOsDisplayOptimizer
 import com.domrei.gameengine.controls.GameControlLayoutDocument
-import com.domrei.gameengine.controls.GameControlOverlayView
+import com.domrei.launcher.hud.HorizonControlOverlay
 import com.domrei.gameengine.controls.GameControlsStore
 import java.io.File
 import java.io.RandomAccessFile
@@ -43,8 +43,8 @@ class HorizonActivity : NativeActivity() {
     private var gameplayStarted = false
     private var inputRing: HorizonInputRing? = null
     private var controlsRoot: HorizonTouchRoot? = null
-    private var controls: GameControlOverlayView? = null
-    private var sidebar: GameSidebarOverlay? = null
+    private var controls: HorizonControlOverlay? = null
+    private var sidebar: HorizonSidebarOverlay? = null
     private var controlsDialog: Dialog? = null
     private var imeHost: HorizonImeHost? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -187,7 +187,7 @@ class HorizonActivity : NativeActivity() {
                 "${document.joysticks.size} joysticks, hidden=$hidden",
         )
 
-        val overlay = GameControlOverlayView(
+        val overlay = HorizonControlOverlay(
             context = this,
             accentColor = accent,
             onGlfwKeyEvent = { glfwKeyCode, pressed -> ring.key(glfwKeyCode, pressed) },
@@ -226,7 +226,7 @@ class HorizonActivity : NativeActivity() {
         )
 
         val savedEdge = overlayPrefs.getString(KEY_SIDEBAR_EDGE, GameSidebarEdge.LEFT.name)
-        val sidebarView = GameSidebarOverlay(
+        val sidebarView = HorizonSidebarOverlay(
             context = this,
             accentColor = accent,
             initialEdge = GameSidebarEdge.entries.firstOrNull { it.name == savedEdge } ?: GameSidebarEdge.LEFT,

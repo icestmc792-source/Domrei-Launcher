@@ -34,9 +34,6 @@ class GameControlOverlayView(
     private val onCameraLookDelta: (dx: Float, dy: Float) -> Unit = { _, _ -> },
 ) : FrameLayout(context) {
 
-    /** Receives one line per laid-out control and per key/mouse edge; the launcher logs them. */
-    var debugSink: ((String) -> Unit)? = null
-
     private var document: GameControlLayoutDocument = GameControlLayoutDocument()
     private var hasAppliedDocument: Boolean = false
     private var controlsHidden: Boolean = false
@@ -134,7 +131,6 @@ class GameControlOverlayView(
                 val l = posX.roundToInt()
                 val t = posY.roundToInt()
                 child.layout(l, t, l + elemW, t + elemH)
-                debugSink?.invoke("hud rect ${child.debugName} $l,$t ${elemW}x${elemH}")
             }
         }
     }
@@ -184,7 +180,6 @@ class GameControlOverlayView(
         val prev = keyPressCounts[keyCode] ?: 0
         keyPressCounts[keyCode] = prev + 1
         if (prev == 0) {
-            debugSink?.invoke("hud key $keyCode down")
             onGlfwKeyEvent(keyCode, true)
         }
     }
@@ -194,7 +189,6 @@ class GameControlOverlayView(
         val prev = keyPressCounts[keyCode] ?: return
         if (prev <= 1) {
             keyPressCounts.remove(keyCode)
-            debugSink?.invoke("hud key $keyCode up")
             onGlfwKeyEvent(keyCode, false)
         } else {
             keyPressCounts[keyCode] = prev - 1
@@ -205,7 +199,6 @@ class GameControlOverlayView(
         val prev = mousePressCounts[buttonIndex] ?: 0
         mousePressCounts[buttonIndex] = prev + 1
         if (prev == 0) {
-            debugSink?.invoke("hud mouse $buttonIndex down")
             onGlfwMouseButton(buttonIndex, true)
         }
     }
@@ -214,7 +207,6 @@ class GameControlOverlayView(
         val prev = mousePressCounts[buttonIndex] ?: return
         if (prev <= 1) {
             mousePressCounts.remove(buttonIndex)
-            debugSink?.invoke("hud mouse $buttonIndex up")
             onGlfwMouseButton(buttonIndex, false)
         } else {
             mousePressCounts[buttonIndex] = prev - 1
@@ -232,7 +224,6 @@ class GameControlOverlayView(
     }
 
     private abstract inner class BaseControlElementView(context: Context) : View(context) {
-        abstract val debugName: String
         abstract val xFraction: Float
         abstract val yFraction: Float
         abstract val elementWidthPx: Int
@@ -244,7 +235,6 @@ class GameControlOverlayView(
         context: Context,
         private val spec: GameControlButton,
     ) : BaseControlElementView(context) {
-        override val debugName: String = spec.id
         override val xFraction: Float = spec.xFraction
         override val yFraction: Float = spec.yFraction
         override val elementWidthPx: Int = dp(spec.widthDp)
@@ -372,22 +362,6 @@ class GameControlOverlayView(
                     return true
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    // A split event can deliver this button's first pointer as POINTER_DOWN
-                    // when another finger already owns the look surface: adopt and press it.
-                    if (!isTouchDown) {
-                        val index = event.actionIndex
-                        activePointerId = event.getPointerId(index)
-                        downLocalX = event.getX(index)
-                        downLocalY = event.getY(index)
-                        lastLocalX = downLocalX
-                        lastLocalY = downLocalY
-                        swipeRotateActive = false
-                        isTouchDown = true
-                        if (!spec.isToggle) {
-                            acquireBinding(spec.bindingType, spec.glfwKeyCode)
-                        }
-                        invalidate()
-                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -481,7 +455,6 @@ class GameControlOverlayView(
         context: Context,
         private val spec: GameControlDPad,
     ) : BaseControlElementView(context) {
-        override val debugName: String = spec.id
         override val xFraction: Float = spec.xFraction
         override val yFraction: Float = spec.yFraction
         override val elementWidthPx: Int = dp(spec.sizeDp)
@@ -630,14 +603,6 @@ class GameControlOverlayView(
                     return true
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (activeCell == null) {
-                        val index = event.actionIndex
-                        val hit = findCellAt(event.getX(index), event.getY(index))
-                        if (hit != null) {
-                            activePointerId = event.getPointerId(index)
-                            updateActiveCell(hit)
-                        }
-                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -719,7 +684,6 @@ class GameControlOverlayView(
         context: Context,
         private val spec: GameControlJoystick,
     ) : BaseControlElementView(context) {
-        override val debugName: String = spec.id
         override val xFraction: Float = spec.xFraction
         override val yFraction: Float = spec.yFraction
         override val elementWidthPx: Int = dp(spec.sizeDp)
@@ -817,12 +781,6 @@ class GameControlOverlayView(
                     return true
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (!isDraggingKnob) {
-                        val index = event.actionIndex
-                        activePointerId = event.getPointerId(index)
-                        isDraggingKnob = true
-                        updateThumbPosition(event.getX(index), event.getY(index))
-                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
