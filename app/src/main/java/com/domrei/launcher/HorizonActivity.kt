@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
+import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -59,10 +60,11 @@ class HorizonActivity : NativeActivity() {
                     // The keyboard lives in its own topmost focusable dialog (HorizonImeHost), so
                     // it is layered above this HUD; the HUD stays visible and keeps its touches.
                     if (wanted) {
-                        controlsRoot?.cancelTouches()
+                        setHudForTyping(true)
                         imeHost?.show()
                     } else {
                         imeHost?.hide()
+                        setHudForTyping(false)
                     }
                 }
                 // A window switch can hide the IME once; put it back while the game still wants it.
@@ -73,6 +75,29 @@ class HorizonActivity : NativeActivity() {
             controlsRoot?.let { if (it.mouseMode) it.invalidate() }
             handler.postDelayed(this, 400L)
         }
+    }
+
+    /**
+     * This device layers the HUD dialog above the IME, so a full-screen HUD covers the keyboard
+     * and typing taps hit HUD buttons (usually Escape, which closes chat). Shrink the HUD window to
+     * the top part of the screen while the keyboard is up: the HUD stays visible and usable, and the
+     * keyboard panel below it is neither covered nor intercepted.
+     */
+    private fun setHudForTyping(typing: Boolean) {
+        val window = controlsDialog?.window ?: return
+        val params = window.attributes
+        params.gravity = Gravity.TOP
+        params.height = if (typing) {
+            val full = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            (full * HUD_TYPING_FRACTION).toInt().coerceAtLeast(1)
+        } else {
+            WindowManager.LayoutParams.MATCH_PARENT
+        }
+        window.attributes = params
+        if (typing) controlsRoot?.cancelTouches()
+        HorizonLog.note(
+            "hud ${if (typing) "shrunk for the soft keyboard" else "restored"}",
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -472,6 +497,8 @@ class HorizonActivity : NativeActivity() {
         // Separate from the Java engine's "domrei_game_overlay_prefs": hiding the HUD there must
         // not leave Horizon without on-screen controls, and vice versa.
         private const val PREFS_HORIZON_OVERLAY = "domrei_horizon_overlay_prefs"
+        /** Share of the screen height the HUD keeps while the soft keyboard is open. */
+        private const val HUD_TYPING_FRACTION = 0.45f
         private const val PREFS_APPEARANCE = "domrei_appearance"
         private const val KEY_ACCENT_ARGB = "accent_color_argb"
         private const val KEY_CONTROLS_HIDDEN = "controls_hidden"
