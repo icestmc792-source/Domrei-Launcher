@@ -745,10 +745,25 @@ impl Game<'_> {
                 self.android_mouse(event_loop, id, button, false);
             }
         } else if !gesture.dragged {
+            if self.touch_tap() {
+                return;
+            }
             let button = self.touch_tap_button();
             self.android_mouse(event_loop, id, button, true);
             self.android_mouse(event_loop, id, button, false);
         }
+    }
+
+    /// A tap with a block face aimed at, acted on at once: `Minecraft.onMouseButton` starts a use
+    /// without waiting for a tick, unlike a held button, so a use that places or changes nothing
+    /// can be followed by an attack in the same tap. A right-click the game takes is the tap;
+    /// otherwise an attack is.
+    fn touch_tap(&mut self) -> bool {
+        if self.crosshair_living().is_some_and(|alive| alive) || self.pick().is_none() {
+            return false;
+        }
+        let swings = self.swings_started;
+        self.use_with_hand().is_ok() && self.swings_started != swings
     }
 
     /// A still finger that has stayed [`TOUCH_HOLD`] becomes a break/use, pressed and held until
@@ -783,18 +798,53 @@ impl Game<'_> {
         }
     }
 
-    /// The button a short tap uses: attack a living entity under the crosshair, else place/use a
-    /// block or an item that acts on tap (buckets, bone meal, boats, …), else swing.
+    /// The item a right-click would use first, as `Minecraft.startUseItem` would: the main hand's,
+    /// else the off hand's when the main hand holds nothing. `None` is an empty click.
+    fn touch_use_item(&self) -> Option<&str> {
+        let id = |stack: &Option<ItemStack>| stack.as_ref().map(|stack| &*stack.item);
+        id(&self.inventory[self.selected]).or_else(|| id(&self.offhand))
+    }
+
+    /// Whether an item acts on a target at all (placed, used on it, or aimed along the crosshair):
+    /// such an item makes a tap or a hold a right-click instead of an attack or a break.
+    fn touch_item_acts(&self, id: &str) -> bool {
+        self.items().get(id).is_some_and(|info| info.block.is_some())
+            || horizon_client_render::touch::item_uses_on_tap(id)
+            || horizon_client_render::touch::projectile_crosshair(id)
+    }
+
+    /// Whether a held item works over time (food, bow, shield, …), so a hold uses it instead of
+    /// breaking the block.
+    fn touch_item_works_over_time(&self, id: &str) -> bool {
+        self.items()
+            .get(id)
+            .is_some_and(|info| info.food.is_some() || info.consumable.is_some())
+            || matches!(
+                id,
+                "minecraft:bow"
+                    | "minecraft:crossbow"
+                    | "minecraft:trident"
+                    | "minecraft:spyglass"
+                    | "minecraft:brush"
+                    | "minecraft:shield"
+                    | "minecraft:goat_horn"
+            )
+    }
+
+    /// The button a short tap uses: attack a living entity under the crosshair, else right-click
+    /// when a block face is aimed at (the game itself decides whether the held item places there,
+    /// and one that does not is redone as an attack), else use an item that acts on tap (buckets,
+    /// bone meal, boats, …), else swing at nothing.
+    ///
+    /// The off hand counts when the main hand holds nothing, as in `startUseItem`.
     fn touch_tap_button(&self) -> MouseButton {
         if self.crosshair_living().is_some_and(|alive| alive) {
             return MouseButton::Left;
         }
-        let held = self.inventory.get(self.selected).and_then(Option::as_ref);
-        let id = held.map_or("", |stack| &*stack.item);
-        let places = self.items().get(id).is_some_and(|info| info.block.is_some());
-        let acts = horizon_client_render::touch::item_uses_on_tap(id)
-            || horizon_client_render::touch::projectile_crosshair(id);
-        if places || acts {
+        if self.pick().is_some() {
+            return MouseButton::Right;
+        }
+        if self.touch_use_item().is_some_and(|id| self.touch_item_acts(id)) {
             MouseButton::Right
         } else {
             MouseButton::Left
@@ -807,23 +857,10 @@ impl Game<'_> {
         if self.crosshair_living().is_some_and(|alive| alive) {
             return MouseButton::Left;
         }
-        let held = self.inventory.get(self.selected).and_then(Option::as_ref);
-        let id = held.map_or("", |stack| &*stack.item);
-        let use_over_time = self
-            .items()
-            .get(id)
-            .is_some_and(|info| info.food.is_some() || info.consumable.is_some())
-            || matches!(
-                id,
-                "minecraft:bow"
-                    | "minecraft:crossbow"
-                    | "minecraft:trident"
-                    | "minecraft:spyglass"
-                    | "minecraft:brush"
-                    | "minecraft:shield"
-                    | "minecraft:goat_horn"
-            );
-        if use_over_time {
+        if self
+            .touch_use_item()
+            .is_some_and(|id| self.touch_item_works_over_time(id))
+        {
             MouseButton::Right
         } else {
             MouseButton::Left
