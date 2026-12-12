@@ -28,6 +28,7 @@ Usage: horizon-prepare [--prepare] [--server-jar PATH] [--minecraft-dir PATH] [-
        horizon-prepare languages [--minecraft-dir PATH] [--version-json PATH] [--assets-dir PATH] [--root PATH] [--output PATH]
 
   --prepare             Import the pinned game files from your own copy first
+  --assets-only         Copy only the client's assets/data and worldgen bundles (no Java)
   --server-jar PATH     The pinned server jar you downloaded yourself
                         (default: HORIZON_SERVER_JAR, or the copy imported before)
   --minecraft-dir PATH  The official launcher's game directory with your installed copy
@@ -101,6 +102,7 @@ fn main() -> ExitCode {
         java_home: None,
         inputs: Default::default(),
         output: None,
+        assets_only: false,
     };
     let mut root = None;
     let mut check = false;
@@ -151,6 +153,10 @@ fn main() -> ExitCode {
             }
             "--assets-dir" => value("--assets-dir").map(|v| options.inputs.assets_dir = Some(v)),
             "--java-home" => value("--java-home").map(|v| options.java_home = Some(v)),
+            "--assets-only" if inline.is_none() => {
+                options.assets_only = true;
+                Ok(())
+            }
             "--root" => value("--root").map(|v| root = Some(v)),
             "--output" => value("--output").map(|v| options.output = Some(v)),
             "--check" if inline.is_none() => {
@@ -238,7 +244,10 @@ fn main() -> ExitCode {
             print(&fraction_line(fraction * scale));
         }
     };
-    let result = match assets.as_deref().and_then(|a| a.to_str()) {
+    let result = if options.assets_only {
+        horizon_prepare::assets_only(&options, &log, &progress)
+    } else {
+    match assets.as_deref().and_then(|a| a.to_str()) {
         Some("compile-exporters") => horizon_prepare::compile_exporters(&options, &log)
             .inspect(|dir| log(&dir.display().to_string())),
         Some(kind @ ("sounds" | "panorama" | "fonts" | "packs" | "languages")) => {
@@ -257,6 +266,7 @@ fn main() -> ExitCode {
                 false => Ok(resources),
             },
         ),
+    }
     };
     match result {
         Ok(_) => {

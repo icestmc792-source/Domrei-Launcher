@@ -1,0 +1,83 @@
+name: Horizon generated resources
+
+on:
+  push:
+    paths:
+      - "tools/ci/download_minecraft.py"
+      - ".github/workflows/horizon-resources.yml"
+      - "horizon/crates/horizon-prepare/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Java 25 (exporters)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: horizon-prepare-host-${{ hashFiles('horizon/Cargo.lock') }}
+          restore-keys: horizon-prepare-host-
+
+      - name: Download pinned Minecraft
+        run: python3 tools/ci/download_minecraft.py /tmp/minecraft
+
+      - name: Build the host preparer
+        working-directory: horizon
+        env:
+          CARGO_BUILD_JOBS: 3
+        run: cargo build --profile fast -p horizon-prepare --bin horizon-prepare
+
+      - name: Prepare the generated data
+        working-directory: horizon
+        run: |
+          rm -rf /tmp/horizon-resources
+          target/fast/horizon-prepare --prepare \
+            --root . \
+            --minecraft-dir /tmp/minecraft \
+            --server-jar /tmp/minecraft/server.jar \
+            --java-home "$JAVA_HOME" \
+            --output /tmp/horizon-resources \
+            --progress json
+
+      - name: Zip the generated data (assets and sounds are downloaded on the phone)
+        run: |
+          cd /tmp/horizon-resources
+          zip -q -r /tmp/horizon-generated.zip . -x 'assets/*' -x 'assets'
+          ls -lh /tmp/horizon-generated.zip
+
+      - name: Upload generated resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-generated
+          path: /tmp/horizon-generated.zip
+          if-no-files-found: error
+          retention-days: 7

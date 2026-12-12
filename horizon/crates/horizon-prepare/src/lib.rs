@@ -113,6 +113,8 @@ pub struct Options {
     /// Where the resources go (`--output`); None for `root`'s `.local/horizon-client/<version>`.
     /// The exporters' scratch files stay in `root`'s `.local/` either way.
     pub output: Option<PathBuf>,
+    /// Copy only the assets and worldgen bundles (no Java exporters).
+    pub assets_only: bool,
 }
 
 /// The prepared resources' folder: `output`, else `root`'s `.local/horizon-client/<version>`.
@@ -613,6 +615,63 @@ pub fn prepare_with_progress(
     progress: Progress,
 ) -> Result<PathBuf, String> {
     prepare_impl(options, log, progress, false)
+}
+
+/// Copies only the client's assets and data and the worldgen bundles from the verified game
+/// files. This runs no Java: the generated data comes from the APK.
+pub fn assets_only(options: &Options, log: Log, progress: Progress) -> Result<PathBuf, String> {
+    let root = &std::path::absolute(&options.root)
+        .map_err(|e| format!("{}: {e}", options.root.display()))?;
+    let lock = artifacts::Lock::read(root)?;
+    let _local_lock = hold_lock(&root.join(".local"), log)?;
+    let reused = if options.import {
+        artifacts::reuse_verified(root, log)?
+    } else {
+        None
+    };
+    let (found, _client_libraries) = match reused {
+        Some(checked) => checked,
+        None => {
+            if options.import {
+                artifacts::import(
+                    root,
+                    &lock,
+                    options.minecraft_dir.as_deref(),
+                    &options.inputs,
+                    options.server_jar.as_deref(),
+                    log,
+                )?;
+            }
+            let found = artifacts::verify(&lock)?;
+            let libraries = artifacts::client_libraries(&lock, &found.manifest)?;
+            (found, libraries)
+        }
+    };
+    let local = root.join(".local");
+    let resources = match &options.output {
+        Some(output) => {
+            std::path::absolute(output).map_err(|e| format!("{}: {e}", output.display()))?
+        }
+        None => resources_dir(root, &lock.version, None),
+    };
+    let _resources_lock = if same_dir(&resources, &local)? {
+        None
+    } else {
+        Some(hold_lock(&resources, log)?)
+    };
+    log("Copying the client's assets and data");
+    let mut indexed = sounds::Assets::load(
+        root,
+        Some(&resources),
+        options.minecraft_dir.as_deref(),
+        &options.inputs,
+        log,
+    );
+    extract_client_resources(&found.jars["client"], &resources, indexed.as_mut().ok())?;
+    sounds::optional_imports(indexed.as_mut().ok(), log);
+    worldgen_bundles_at(&found.jars["server"], &found.jars["client"], &resources, log)?;
+    progress(1.0);
+    Ok(resources)
 }
 
 /// Release build tool: compile and link-check only Horizon's original exporter classes.
@@ -1504,13 +1563,22 @@ const BLOCK_BEHAVIOR_FILES: [&str; 6] = [
 /// The chunk generator's resource bundle in `<resources>/worldgen` (see GeneratorData::load), from
 /// the jars: structure templates and the worldgen registries.
 fn worldgen_bundles(run: &Run) -> Result<(), String> {
-    (run.log)("Writing the world generator's bundle");
+    worldgen_bundles_at(&run.server, &run.client, &run.resources, run.log)
+}
+
+fn worldgen_bundles_at(
+    server_jar: &Path,
+    client_jar: &Path,
+    resources: &Path,
+    log: Log,
+) -> Result<(), String> {
+    log("Writing the world generator's bundle");
     let started = Instant::now();
-    let out = run.resources.join("worldgen");
+    let out = resources.join("worldgen");
     mkdir(&out)?;
     // Structure templates: gzip NBT files under structure/<namespace>/<path>.nbt.
     let prefix = "data/minecraft/structure/";
-    let (server, client) = (open_zip(&run.server)?, open_zip(&run.client)?);
+    let (server, client) = (open_zip(server_jar)?, open_zip(client_jar)?);
     // zip_names gives each name once.
     let templates: Vec<String> = zip_names(&server)?
         .into_iter()

@@ -66,12 +66,17 @@ jobs:
         run: |
           cargo rustc -p horizon-android --profile fast --target aarch64-linux-android -- \
             -C link-arg=-Wl,-z,max-page-size=16384
-          ls -lh target/aarch64-linux-android/fast/libmain.so
+          cargo rustc -p horizon-prepare --bin horizon-prepare --profile fast \
+            --target aarch64-linux-android -- -C link-arg=-Wl,-z,max-page-size=16384
+          ls -lh target/aarch64-linux-android/fast/libmain.so \
+                 target/aarch64-linux-android/fast/horizon-prepare
 
-      - name: Upload libmain
+      - name: Upload client and preparer
         uses: actions/upload-artifact@v4
         with:
-          name: libmain-arm64
-          path: horizon/target/aarch64-linux-android/fast/libmain.so
+          name: horizon-arm64
+          path: |
+            horizon/target/aarch64-linux-android/fast/libmain.so
+            horizon/target/aarch64-linux-android/fast/horizon-prepare
           if-no-files-found: error
           retention-days: 3
