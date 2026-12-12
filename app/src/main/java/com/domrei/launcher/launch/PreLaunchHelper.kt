@@ -349,6 +349,43 @@ val initialAccount = bridge.selectedAccount
                             )
                         }
 
+                        // The selected Microsoft account's session: refresh/verify it here (the
+                        // Java path does the same) so the client gets a token the session
+                        // service still accepts. Without it online-mode servers refuse to admit
+                        // the player even though the launcher is signed in.
+                        var horizonAccount = initialAccount
+                        if (accountToVerify != null) {
+                            report("Verifying ${accountToVerify.username}", 0.005f)
+                            val accountResult = bridge.verifyAccountProfile(accountToVerify)
+                            val accountError = accountResult.exceptionOrNull()
+                            if (accountError != null) {
+                                if (accountError is CancellationException) throw accountError
+                                reportFailure(
+                                    accountError.message
+                                        ?: bridge.context.getString(R.string.launch_verify_account_failed),
+                                )
+                                delay(2600L)
+                                return
+                            }
+                            val (latestAcc, profile) = accountResult.getOrThrow()
+                            bridge.wardrobeCapesByAccountId[latestAcc.id] = profile.capes
+                            profile.skinUrl?.let {
+                                bridge.wardrobeSkinUrlsByAccountId[latestAcc.id] = it
+                            }
+                            val updatedAcc = latestAcc.copy(
+                                username = profile.username,
+                                uuid = profile.uuid,
+                            )
+                            if (updatedAcc != latestAcc) {
+                                val nextAccounts = accounts.map {
+                                    if (it.id == updatedAcc.id) updatedAcc else it
+                                }
+                                bridge.onAccountsChange(nextAccounts)
+                                bridge.accountStore.saveAccounts(nextAccounts)
+                            }
+                            horizonAccount = updatedAcc
+                        }
+
                         // 1. Java 25 (the pinned runtime) for Horizon's exporters.
                         var effectiveJavaHome = javaHome
                         if (effectiveJavaHome.isNullOrBlank()) {
@@ -444,7 +481,7 @@ val initialAccount = bridge.selectedAccount
                             instanceManager = bridge.instanceManager,
                             logManager = bridge.gameEngine.logManager,
                             javaHome = effectiveJavaHome,
-                            account = initialAccount,
+                            account = horizonAccount,
                         )
                         return
                     }

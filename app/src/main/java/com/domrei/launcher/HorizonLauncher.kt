@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.system.Os
 import android.view.WindowManager
 import com.domrei.gameengine.log.EngineLogManager
 import kotlin.math.roundToInt
@@ -125,6 +126,17 @@ internal object HorizonLauncher {
             account?.username?.takeIf { it.isNotBlank() }?.let {
                 putString("HORIZON_PLAYER_NAME", it)
             }
+            // A Microsoft account also needs its session: online-mode servers make the client
+            // call the session service with the account's access token before they admit it.
+            // The file is read once at start and deleted by the client; write a fresh one every
+            // launch (an old token or a stale file would be refused).
+            val sessionFile = File(home, "tmp/session.json")
+            runCatching { sessionFile.delete() }
+            if (account != null && AccountSkinManager.isMicrosoftAccount(account)) {
+                writeSessionFile(sessionFile, account)?.let {
+                    putString("HORIZON_SESSION_FILE", it)
+                }
+            }
             account?.let { selected ->
                 AccountSkinManager.existingSkinFile(context, selected)?.let {
                     putString("HORIZON_OFFLINE_SKIN", it.absolutePath)
@@ -152,6 +164,37 @@ internal object HorizonLauncher {
             intent = intent,
             extraFlags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION,
         )
+    }
+
+    /**
+     * Writes the launcher's Microsoft session in the JSON the client reads
+     * (`--session-file`: name, uuid, access token, `user_type` "msa"). The file must be fresh
+     * and readable by its owner only; the client refuses anything looser or older than two
+     * minutes, then deletes it. Returns the path, or null when the account has no usable token.
+     */
+    private fun writeSessionFile(file: File, account: LauncherAccount): String? {
+        val token = account.accessToken?.takeIf { it.isNotBlank() } ?: return null
+        val uuid = account.uuid?.takeIf { it.isNotBlank() } ?: return null
+        val name = account.username.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(
+                org.json.JSONObject()
+                    .put("name", name)
+                    .put("uuid", uuid)
+                    .put("access_token", token)
+                    .put("user_type", "msa")
+                    .toString(),
+                Charsets.UTF_8,
+            )
+            // 0600: the client refuses a file other users can read.
+            Os.chmod(file.absolutePath, 384)
+            file.absolutePath
+        }.getOrElse {
+            HorizonLog.note("could not write the account session: ${it.message}")
+            runCatching { file.delete() }
+            null
+        }
     }
 
     /** The display's refresh rate in millihertz, which winit cannot report on Android. */

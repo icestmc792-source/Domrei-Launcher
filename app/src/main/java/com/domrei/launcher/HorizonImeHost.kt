@@ -3,6 +3,7 @@ package com.domrei.launcher
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -142,13 +143,19 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
     fun resetBuffer() {
         setText("")
         loggedText = false
-        loggedDelete = false
         loggedEnter = false
+        lastDeleteUptime = 0L
     }
 
     private var loggedText = false
-    private var loggedDelete = false
     private var loggedEnter = false
+
+    /**
+     * When the last backspace went to the game. One on-screen key press reaches an editor as
+     * both `sendKeyEvent(KEYCODE_DEL)` and `deleteSurroundingText(1, 0)` on some keyboards;
+     * forwarding both deletes two characters. A held key repeats far slower than this window.
+     */
+    private var lastDeleteUptime = 0L
 
     private fun noteText(value: String) {
         if (loggedText) return
@@ -156,10 +163,23 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
         HorizonLog.note("soft keyboard: committed text \"${value.take(24)}\"")
     }
 
-    private fun noteDelete() {
-        if (loggedDelete) return
-        loggedDelete = true
-        HorizonLog.note("soft keyboard: backspace")
+    private fun noteDelete(source: String, sent: Boolean) {
+        HorizonLog.note(
+            "soft keyboard: backspace from $source (${if (sent) "sent" else "duplicate ignored"})",
+        )
+    }
+
+    /** Forwards one logical backspace, dropping a second callback for the same key press. */
+    private fun forwardDeletes(source: String, count: Int) {
+        if (count <= 0) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastDeleteUptime < DELETE_DUPLICATE_MILLIS) {
+            noteDelete(source, sent = false)
+            return
+        }
+        lastDeleteUptime = now
+        noteDelete(source, sent = true)
+        repeat(count) { ring.backspace() }
     }
 
     private fun noteEnter() {
@@ -203,9 +223,7 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                val count = beforeLength.coerceAtLeast(0)
-                if (count > 0) noteDelete()
-                repeat(count) { ring.backspace() }
+                forwardDeletes("deleteSurroundingText", beforeLength.coerceAtLeast(0))
                 return super.deleteSurroundingText(beforeLength, afterLength)
             }
 
@@ -215,9 +233,7 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
                 beforeLength: Int,
                 afterLength: Int,
             ): Boolean {
-                val count = beforeLength.coerceAtLeast(0)
-                if (count > 0) noteDelete()
-                repeat(count) { ring.backspace() }
+                forwardDeletes("deleteSurroundingTextInCodePoints", beforeLength.coerceAtLeast(0))
                 return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
             }
 
@@ -225,8 +241,7 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
                 if (event.action == KeyEvent.ACTION_UP) return true
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DEL -> {
-                        noteDelete()
-                        ring.backspace()
+                        forwardDeletes("key", 1)
                         return super.sendKeyEvent(event)
                     }
                     KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -256,5 +271,10 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
                 return true
             }
         }
+    }
+
+    private companion object {
+        /** Two callbacks for one backspace arrive together; a held key repeats every ~50 ms. */
+        const val DELETE_DUPLICATE_MILLIS = 25L
     }
 }
