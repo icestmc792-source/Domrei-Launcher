@@ -204,96 +204,20 @@ val initialAccount = bridge.selectedAccount
                             horizonAccount = updatedAcc
                         }
 
-                        // 1. Java 25 (Horizon's exporters need it). This is tooling for the
-                        // Rust client, not a Java game engine: fetch it when missing.
-                        val jdkManager = com.domrei.gameengine.runtime.JdkManager(bridge.context)
-                        var effectiveJavaHome = runCatching {
-                            jdkManager.getInstalledRuntime(
-                                com.domrei.gameengine.runtime.JavaRuntimeVersion.JRE_25,
-                            )?.execHomeDir?.absolutePath
-                        }.getOrNull()
-                        if (effectiveJavaHome.isNullOrBlank()) {
-                            report("Java 25 runtime", 0.002f)
-                            val runtime = jdkManager.ensureRuntimeInstalled(
-                                version = com.domrei.gameengine.runtime.JavaRuntimeVersion.JRE_25,
-                            ) { progress -> report(progress.stage, progress.progressFraction) }
-                            if (runtime.isFailure) {
-                                reportFailure(
-                                    runtime.exceptionOrNull()?.message ?: "Java 25 download failed",
-                                )
-                                delay(2600L)
-                                return
-                            }
-                            effectiveJavaHome = runtime.getOrThrow().execHomeDir.absolutePath
-                        }
-
-                        // 2. The pinned Minecraft files Horizon's prepare imports.
-                        val pinnedResult = HorizonBaseProvisioner.ensurePinnedManifest(
-                            root = root,
-                            version = version,
-                            onProgress = { detail -> report(detail, 0.004f) },
-                        )
-                        if (pinnedResult.isFailure) {
-                            reportFailure(
-                                pinnedResult.exceptionOrNull()?.message
-                                    ?: "pinned version file download failed",
-                            )
-                            delay(2600L)
-                            return
-                        }
-                        val provision = HorizonBaseProvisioner.ensure(
-                            rootDir = bridge.instanceManager.rootDir,
-                            pinnedManifest = pinnedResult.getOrThrow(),
-                            version = version,
-                            onProgress = { detail, fraction -> report(detail, 0.4f * fraction) },
-                        )
-                        if (provision.isFailure) {
-                            reportFailure(provision.exceptionOrNull()?.message ?: "download failed")
-                            delay(2600L)
-                            return
-                        }
-
-                        // 3. Horizon's own preparation: import, compile/run the Java exporters,
-                        //    copy sounds. It runs here, not in the activity, so the launcher's bar
-                        //    shows it; the activity then starts with the resources in place.
+                        // No Java: the resources must already be prepared (an earlier version
+                        // or a copied resources folder). `--check` verifies them without Java.
                         val resources = File(HorizonLauncher.home(bridge.context), "resources")
-                        var prepareStage = "Preparing Minecraft $version"
-                        var prepareFraction = 0f
-                        fun reportPrepare() {
-                            report(
-                                prepareStage,
-                                0.4f + 0.6f * prepareFraction.coerceIn(0f, 1f),
-                            )
-                        }
-                        val java = effectiveJavaHome
-                        if (java.isNullOrBlank()) {
-                            reportFailure("Java 25 runtime is not installed; Horizon cannot prepare without it")
-                            delay(2600L)
-                            return
-                        }
-                        reportPrepare()
-                        val prepared = HorizonPrepare.run(
-                            context = bridge.context,
-                            root = root,
-                            minecraftDir = bridge.instanceManager.rootDir,
-                            pinnedManifest = pinnedResult.getOrThrow(),
-                            javaHome = java,
-                            version = version,
-                            resources = resources,
-                            onMessage = { detail ->
-                                prepareStage = detail
-                                reportPrepare()
-                            },
-                            onFraction = { fraction ->
-                                prepareFraction = fraction
-                                reportPrepare()
-                            },
-                        )
-                        if (prepared.isFailure) {
+                        report("Checking Horizon resources")
+                        val checked = HorizonPrepare.check(bridge.context, root, resources)
+                        if (checked.isFailure) {
                             reportFailure(
-                                prepared.exceptionOrNull()?.message ?: "Horizon prepare failed",
+                                "Horizon resources are not prepared: " +
+                                    (checked.exceptionOrNull()?.message
+                                        ?: "missing files") +
+                                    "\nThis Java-free build expects a prepared resources folder at " +
+                                    resources.absolutePath,
                             )
-                            delay(2600L)
+                            delay(6000L)
                             return
                         }
 
@@ -305,7 +229,6 @@ val initialAccount = bridge.selectedAccount
                             context = bridge.context,
                             instance = targetInstance,
                             instanceManager = bridge.instanceManager,
-                            javaHome = java,
                             account = horizonAccount,
                         )
                         return

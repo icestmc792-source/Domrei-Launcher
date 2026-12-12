@@ -41,7 +41,6 @@ internal object HorizonLauncher {
         context: Context,
         instance: LauncherInstance,
         instanceManager: MinecraftInstanceManager,
-        javaHome: String? = null,
         account: LauncherAccount? = null,
     ) {
         // The client links AAudio, which exists only from Android 8.0 (API 26).
@@ -83,7 +82,6 @@ internal object HorizonLauncher {
                 "[Horizon] Resources: ${resources.absolutePath}",
                 "[Horizon] Game directory: ${gameDir.absolutePath}",
                 "[Horizon] Game log: ${File(home, "logs/latest.log").absolutePath}",
-                "[Horizon] Java: ${javaHome ?: "in-app default"}",
                 "[Horizon] Crash reports: ${crashReports.absolutePath}",
             ),
         )
@@ -105,19 +103,7 @@ internal object HorizonLauncher {
             putString("HORIZON_LOG_FILE", logFile.absolutePath)
             // horizon-prepare's inputs: the bundled root and the player's own Minecraft, which the
             // launcher lays out like the official launcher (versions/, libraries/, assets/).
-            putString("HORIZON_PREPARE_ROOT", root.absolutePath)
-            putString("HORIZON_MINECRAFT_DIR", instanceManager.rootDir.absolutePath)
-            val serverJar = File(instanceManager.rootDir, "horizon-server-${instance.mcVersion}.jar")
-            if (serverJar.isFile) putString("HORIZON_SERVER_JAR", serverJar.absolutePath)
-            if (!javaHome.isNullOrBlank()) putString("HORIZON_JAVA_HOME", javaHome)
-            // The JRE's `java` links libc++_shared.so (in the app's native lib dir) with no rpath.
-            putString(
-                "LD_LIBRARY_PATH",
-                buildList {
-                    if (!javaHome.isNullOrBlank()) add(File(javaHome, "lib").absolutePath)
-                    add(context.applicationInfo.nativeLibraryDir)
-                }.joinToString(":"),
-            )
+            putString("LD_LIBRARY_PATH", context.applicationInfo.nativeLibraryDir)
             // One exporter JVM at a time: the first preparation runs the data generator and several
             // exporters, and three JVMs at once can push the app's process out of memory on a
             // phone. The loading screen makes the longer wait visible.
