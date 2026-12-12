@@ -13,10 +13,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
-import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -48,9 +46,6 @@ class HorizonActivity : NativeActivity() {
     private var sidebar: HorizonSidebarOverlay? = null
     private var controlsDialog: Dialog? = null
     private var imeHost: HorizonImeHost? = null
-    /** The system keyboard's height in window pixels (Starling's `onImeHeight`). */
-    private var imeHeightPx = 0
-    private var hudTyping = false
     private val handler = Handler(Looper.getMainLooper())
     private var imeShown = false
     private val imePoll = object : Runnable {
@@ -61,14 +56,15 @@ class HorizonActivity : NativeActivity() {
                 if (wanted != imeShown) {
                     imeShown = wanted
                     HorizonLog.note("soft keyboard ${if (wanted) "shown" else "hidden"}")
-                    // The keyboard lives in its own topmost focusable dialog (HorizonImeHost), so
-                    // it is layered above this HUD; the HUD stays visible and keeps its touches.
+                    // HorizonImeHost's editor lives in the activity window, while the HUD dialog
+                    // carries FLAG_ALT_FOCUSABLE_IM: the system keyboard is layered above both.
+                    // The HUD stays full screen underneath and keeps its touches.
                     if (wanted) {
-                        setHudForTyping(true)
+                        onSoftKeyboardChanged(true)
                         imeHost?.show()
                     } else {
                         imeHost?.hide()
-                        setHudForTyping(false)
+                        onSoftKeyboardChanged(false)
                     }
                 }
                 // A window switch can hide the IME once; put it back while the game still wants it.
@@ -82,36 +78,14 @@ class HorizonActivity : NativeActivity() {
     }
 
     /**
-     * The HUD is a dialog window above the activity, and this device keeps it above the IME too.
-     * Size it to the visible area above the keyboard (as Starling's game lays its HUD out above
-     * `window height − keyboard height`), so the keyboard panel below is never covered. If the
-     * system does not report a keyboard height, the HUD stays full screen rather than guessing.
+     * The keyboard is a system window above every app window, and the HUD never resizes or pans
+     * for it: it stays full screen underneath, exactly as laid out. The only work left is to drop
+     * a gesture the HUD was tracking when the keyboard appears over the lower part of the screen,
+     * so a held control is not left pressed.
      */
-    private fun setHudForTyping(typing: Boolean) {
-        hudTyping = typing
-        if (typing) controlsRoot?.cancelTouches()
-        applyHudTypingHeight()
-    }
-
-    private fun applyHudTypingHeight() {
-        val window = controlsDialog?.window ?: return
-        val full = resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        // Only the exact reported keyboard height shrinks the HUD. With no report (the IME inset
-        // not delivered), leave it full screen instead of guessing a percentage.
-        val shrink = hudTyping && imeHeightPx > 0
-        val visible = if (shrink) (full - imeHeightPx).coerceIn(1, full) else full
-        val params = window.attributes
-        params.gravity = Gravity.TOP
-        params.height =
-            if (shrink) visible else WindowManager.LayoutParams.MATCH_PARENT
-        window.attributes = params
-        HorizonLog.note(
-            if (shrink) {
-                "hud above keyboard ($visible/${full}px)"
-            } else {
-                "hud full screen (no keyboard height)"
-            },
-        )
+    private fun onSoftKeyboardChanged(shown: Boolean) {
+        if (shown) controlsRoot?.cancelTouches()
+        HorizonLog.note("hud unchanged (${if (shown) "keyboard over it" else "keyboard gone"})")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,16 +116,9 @@ class HorizonActivity : NativeActivity() {
         // as the Java game and the launcher do. Without it the black native window stops below the
         // nav bar and a punch-hole leaves a black corner.
         configureFullScreenWithCutout()
-        // Starling's onImeHeight: the game lays its HUD out above `window height − keyboard`.
-        // Our HUD is a dialog window, so resize it to the same visible area while typing.
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            if (ime != imeHeightPx) {
-                imeHeightPx = ime
-                if (hudTyping) applyHudTypingHeight()
-            }
-            insets
-        }
+        // Never pan or resize the game window for the IME: the client owns its surface and would
+        // reconfigure the swapchain. The keyboard simply appears over the picture.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         // HyperOS treats a registered gameplay session differently from an unknown native
         // surface; the Java engine marks it the same way when its GL surface appears.
         HyperOsDisplayOptimizer.updateGameState(this, isLoading = true, uninterrupted = false)
@@ -320,6 +287,11 @@ class HorizonActivity : NativeActivity() {
                 // The HUD wants touches, not key focus: the native window keeps focus so its
                 // hardware keys, back gesture and IME still reach the client.
                 addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                // FLAG_NOT_FOCUSABLE alone puts the HUD on top of the IME (the docs say it is
+                // "typically Z-ordered on top of the input method"). ALT_FOCUSABLE_IM inverts
+                // that for a non-focusable window: the keyboard is layered above the HUD, so the
+                // keys are never covered, while the HUD itself stays full screen underneath.
+                addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
                 addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 // The HUD is simple and static between touches. Render it on the CPU instead of
                 // HWUI's GPU pipeline: the native Vulkan client keeps the Adreno GPU busy, and a

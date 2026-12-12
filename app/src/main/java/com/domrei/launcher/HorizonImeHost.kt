@@ -20,8 +20,9 @@ import android.widget.EditText
  * focus away from `NativeActivity` every time the keyboard opens, and the client reacts to the
  * focus loss by dropping the text field — the keyboard then closes a few milliseconds after it
  * appears. A view in the activity window gets the IME while the window keeps focus, so the client
- * never sees `WindowEvent::Focused(false)`; the HUD shrinks to the top of the screen while typing
- * so the keyboard panel below it is visible and receives taps.
+ * never sees `WindowEvent::Focused(false)`. The HUD stays full screen underneath; the system
+ * keyboard is layered above it (`FLAG_ALT_FOCUSABLE_IM` on the HUD window), so no resize or pan
+ * happens while typing.
  *
  * winit 0.30's Android backend never delivers `WindowEvent::Ime` — so a keyboard attached to the
  * native window would show but its text would reach nothing. This invisible view is the only
