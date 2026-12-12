@@ -56,6 +56,33 @@ Then build the APK with the checkout pointed at:
 ./gradlew :app:assembleDebug -PhorizonDir=../horizon -PhorizonVariant=fast
 ```
 
+## Resource preparation (Java-free on the device)
+
+`horizon-prepare --prepare` runs the vanilla Java exporters, so it cannot run on the
+phone in a Java-free build. Instead:
+
+1. **Build time** (`.github/workflows/horizon-resources.yml`): a runner with JDK 25
+   downloads the pinned Minecraft files and runs the host `horizon-prepare --prepare`,
+   then zips everything except `assets/` (the textures, sounds and languages are large and
+   are reproduced on the device from the pinned files). The result is the
+   `horizon-generated` artefact.
+2. **Packaging**: that zip is placed in `app/src/main/assets/horizon-generated.zip`.
+3. **Runtime** (`HorizonPrepare`, `PreLaunchHelper`): the launcher downloads the pinned
+   game files (client, server, libraries, asset objects), extracts `horizon-generated.zip`
+   over `files/horizon/resources`, then runs the native preparer with no Java:
+
+   ```
+   horizon-prepare --assets-only --root … --minecraft-dir … --version-json … --server-jar … --output …
+   horizon-prepare sounds       --root … --minecraft-dir … --version-json … --output …
+   horizon-prepare --check      --root … --output …
+   ```
+
+   The game starts only if `--check` accepts the folder. No JRE is downloaded or run.
+
+`--assets-only` is a native-only mode added to `horizon-prepare`: it imports the pinned
+files (like `--prepare`) and copies the client's assets/data and the worldgen bundles, but
+runs no exporter. The generated data it needs comes from the APK bundle.
+
 ## APK size
 
 The launcher package is dominated by the native client, so it is packaged for size:

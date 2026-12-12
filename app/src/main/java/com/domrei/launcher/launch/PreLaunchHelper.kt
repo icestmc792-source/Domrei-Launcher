@@ -125,9 +125,9 @@ val initialAccount = bridge.selectedAccount
                     // Android target ships.
                     if (targetInstance.loaderType == InstanceLoaderType.HORIZON) {
                         // Horizon runs as its own native Activity (HorizonLauncher) in this process.
-                        // On Play it needs two things: Java 25 (its exporters) and the pinned
-                        // Minecraft version (its prepare imports it). Fetch whichever is missing,
-                        // with progress, before the client starts.
+                        // It needs the pinned Minecraft files (its native asset import copies from
+                        // them) and the generated data bundled in the APK. Fetch whichever is
+                        // missing, with progress, before the client starts. No Java.
                         val root = HorizonLauncher.ensureRoot(bridge.context)
                         val version = HorizonLauncher.pinnedVersion(root) ?: targetInstance.mcVersion
                         ui.activeEngineTask = InstanceInstallTask(

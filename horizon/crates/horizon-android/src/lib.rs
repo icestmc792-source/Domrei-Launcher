@@ -53,21 +53,25 @@ fn prepare_if_needed() {
         println!("horizon: no prepared resources and no HORIZON_PREPARE_ROOT to build them");
         return;
     };
+    // Java-free fallback: the launcher normally prepares (it extracts the generated data bundled
+    // in the APK and runs this same native copy), so this only runs when it did not. It copies
+    // whatever assets the local pinned files hold; it never runs the Java exporters.
     let options = horizon_prepare::Options {
         root: root.clone(),
         import: true,
         minecraft_dir: env_path("HORIZON_MINECRAFT_DIR"),
         server_jar: env_path("HORIZON_SERVER_JAR"),
-        java_home: env_path("HORIZON_JAVA_HOME"),
+        java_home: None,
         inputs: horizon_prepare::artifacts::Inputs {
             version_json: pinned_manifest(&root),
             ..Default::default()
         },
         output: Some(resources),
+        assets_only: true,
     };
     let log = |line: &str| println!("horizon-prepare: {line}");
-    match horizon_prepare::prepare(&options, &log) {
-        Ok(_) => log("resources prepared"),
+    match horizon_prepare::assets_only(&options, &log, &|_| {}) {
+        Ok(_) => log("assets copied"),
         Err(error) => println!("preparation failed: {error}"),
     }
 }
