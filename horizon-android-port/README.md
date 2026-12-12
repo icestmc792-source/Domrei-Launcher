@@ -91,7 +91,7 @@ runs no exporter. The generated data it needs comes from the APK bundle.
   `Android/data/<pkg>/files/horizon/resources` — beside the instances, so the player can see
   and manage it (`HorizonLauncher.resourcesDir`).
 - **Preparer root, logs, the extracted preparer:** `data/data/<pkg>/files/horizon`.
-- **Instances, worlds and crash reports:** `Android/data/<pkg>/files/minecraft/instances`.
+- **Instances, worlds and crash reports:** `Android/data/<pkg>/files/instances`.
 
 ## APK size
 

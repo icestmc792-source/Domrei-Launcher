@@ -1242,17 +1242,51 @@ class MinecraftInstanceManager(
             return String(chars)
         }
 
+        /**
+         * Where instances, worlds and crash reports live: `Android/data/<pkg>/files/instances`,
+         * directly under the app's external files directory. There is no extra `minecraft` wrapper:
+         * the pinned Minecraft files Horizon imports live in the app's private storage instead.
+         */
         fun resolveDefaultRootDir(context: Context): File {
-            val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
-            val targetDir = File(baseDir, "minecraft")
-            val legacyDir = File(context.filesDir, "minecraft")
-            if (legacyDir != targetDir && legacyDir.isDirectory) {
-                val targetInstances = File(targetDir, "instances")
-                val targetIsEmpty = !targetInstances.exists() || targetInstances.listFiles().isNullOrEmpty()
-                if (targetIsEmpty && !legacyDir.listFiles().isNullOrEmpty()) {
+            val externalDir = context.getExternalFilesDir(null)
+            val targetDir = externalDir ?: context.filesDir
+
+            // Earlier builds wrapped instances in `<external files>/minecraft/instances`. Move that
+            // folder up to `<external files>/instances` once and drop the wrapper: `versions/`,
+            // `libraries/` and `assets/` it also held belonged to the removed Java path, while the
+            // game files Horizon imports now live in `data/data`.
+            if (externalDir != null) {
+                val previousRoot = File(externalDir, "minecraft")
+                val previousInstances = File(previousRoot, "instances")
+                if (previousInstances.isDirectory) {
+                    val instances = File(targetDir, "instances")
                     runCatching {
-                        legacyDir.copyRecursively(targetDir, overwrite = false)
+                        instances.mkdirs()
+                        previousInstances.listFiles()?.forEach { entry ->
+                            val destination = File(instances, entry.name)
+                            if (!destination.exists()) {
+                                if (!entry.renameTo(destination)) {
+                                    entry.copyRecursively(destination, overwrite = false)
+                                    entry.deleteRecursively()
+                                }
+                            }
+                        }
+                        // Only drop the wrapper once no instance is left in it, so a conflicting
+                        // entry never discards data (a repeated move then still works).
+                        if (previousInstances.listFiles().isNullOrEmpty()) {
+                            previousRoot.deleteRecursively()
+                        }
                     }
+                }
+            }
+
+            // Even older builds kept instances in the app's internal storage. Copy just that
+            // subfolder: `<internal files>/minecraft` now holds Horizon's game files and must stay.
+            val legacyInstances = File(context.filesDir, "minecraft/instances")
+            if (legacyInstances.isDirectory) {
+                val instances = File(targetDir, "instances")
+                if (!instances.exists() && !legacyInstances.listFiles().isNullOrEmpty()) {
+                    runCatching { legacyInstances.copyRecursively(instances, overwrite = false) }
                 }
             }
             return targetDir
