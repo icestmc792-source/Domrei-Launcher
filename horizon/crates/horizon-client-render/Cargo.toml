@@ -116,3 +116,6 @@ naga = { version = "30.0.1", features = ["wgsl-in", "hlsl-out", "glsl-out", "msl
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Independently calibrate CPU timer delivery for live sampling assertions.
 horizon-threads = { path = "../horizon-threads", features = ["sampling-test-support"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+wgpu-hal = { path = "../../third_party/wgpu-hal", default-features = false, features = ["vulkan"] }

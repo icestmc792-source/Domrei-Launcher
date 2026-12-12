@@ -584,9 +584,10 @@ async fn open_backend(
     log::warn!(
         "Horizon renderer: the custom Vulkan driver gave no device ({why}); trying the system driver"
     );
-    // Before any renderer thread reads it, and the next `wgpu::Instance` loads the system
-    // loader when it is gone. (`set_var`/`remove_var` are unsafe since Rust 2024.)
-    unsafe { std::env::remove_var("HORIZON_VULKAN_DRIVER") };
+    // wgpu-hal stops choosing the custom library for later instances. (This crate forbids
+    // unsafe code, so the environment variable itself is left alone.)
+    #[cfg(target_os = "android")]
+    wgpu_hal::vulkan::disable_custom_driver();
     open_backend_once(
         backends, window, offscreen, allow_nonconformant, needs, allow_cpu,
     )

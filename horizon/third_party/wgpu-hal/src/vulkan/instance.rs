@@ -587,27 +587,31 @@ impl super::Instance {
             // driver is opened directly here. A driver that cannot even load leaves the
             // system loader to the next try (`open_backend` retries Vulkan without the env).
             #[cfg(all(target_os = "android", not(target_env = "ohos")))]
-            let loaded = match std::env::var_os("HORIZON_VULKAN_DRIVER")
-                .filter(|path| !path.is_empty())
-            {
-                Some(path) => match ash::Entry::load_from(&path) {
-                    Ok(entry) => {
-                        log::info!(
-                            "Vulkan: using the custom driver {}",
-                            path.to_string_lossy()
-                        );
-                        Ok(entry)
-                    }
-                    Err(error) => {
-                        log::warn!(
-                            "Vulkan: the custom driver {} could not load ({error}); \
-                             using the system driver",
-                            path.to_string_lossy()
-                        );
-                        ash::Entry::load()
-                    }
-                },
-                None => ash::Entry::load(),
+            let loaded = if super::custom_driver_disabled() {
+                ash::Entry::load()
+            } else {
+                match std::env::var_os("HORIZON_VULKAN_DRIVER")
+                    .filter(|path| !path.is_empty())
+                {
+                    Some(path) => match ash::Entry::load_from(&path) {
+                        Ok(entry) => {
+                            log::info!(
+                                "Vulkan: using the custom driver {}",
+                                path.to_string_lossy()
+                            );
+                            Ok(entry)
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "Vulkan: the custom driver {} could not load ({error}); \
+                                 using the system driver",
+                                path.to_string_lossy()
+                            );
+                            ash::Entry::load()
+                        }
+                    },
+                    None => ash::Entry::load(),
+                }
             };
             // ohos support is already fixed on ash main, but it's unclear when
             // a new release can happen.
