@@ -10379,9 +10379,9 @@ impl Game<'_> {
                     if self.prompt_open() {
                         if self.command_prompt.is_some() || self.link_prompt.is_some() {
                         } else if self.code_of_conduct.is_some() {
-                            self.code_of_conduct_scroll(d);
+                            self.code_of_conduct_scroll(d as f32);
                         } else if self.server_packs.prompt.is_none() {
-                            self.dialog_scroll(d);
+                            self.dialog_scroll(d as f32);
                         }
                         return Ok(());
                     }
@@ -10405,11 +10405,11 @@ impl Game<'_> {
                         );
                         let gui = (batch.width, batch.height);
                         if step_scroll {
-                            title.step_scroll(d, self.cursor, gui);
+                            title.step_scroll(d as f32, self.cursor, gui);
                         } else if stick_scroll {
-                            title.stick_scroll(d, self.cursor, gui);
+                            title.stick_scroll(d as f32, self.cursor, gui);
                         } else {
-                            title.scroll_worlds(d, self.cursor, gui);
+                            title.scroll_worlds(d as f32, self.cursor, gui);
                         }
                     }
                     // MouseHandler.onScroll: the hotbar (or the spectator
@@ -10477,7 +10477,7 @@ impl Game<'_> {
                         self.hud_editor_scroll(f64::from(d));
                     }
                     if self.screen == Screen::Advancements {
-                        self.advancements_scroll(scaled(raw_x) as f32, d);
+                        self.advancements_scroll(scaled(raw_x) as f32, d as f32);
                     }
                 }
                 WindowEvent::MouseInput { state, button, .. } if self.command_prompt.is_some() => {
