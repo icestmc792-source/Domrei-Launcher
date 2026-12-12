@@ -59,7 +59,7 @@ object GameSidebarMath {
     private const val MIN_EDGE_FRACTION = 0.08f
     private const val MAX_EDGE_FRACTION = 0.92f
     private const val MIN_RES_SCALE = 50
-    private const val MAX_RES_SCALE = 100
+    private const val MAX_RES_SCALE = 200
     private const val DEFAULT_ACCENT_ARGB = 0xFF7CC4FF.toInt()
     private const val DEFAULT_ACCENT_SECONDARY_ARGB = 0xFF429BF5.toInt()
 
@@ -413,7 +413,7 @@ class HorizonSidebarOverlay(
         // Display category card
         displayCard = createSectionCard()
 
-        // Option 1: Resolution Slider (50% .. 100%)
+        // Option 1: Resolution Slider (50% .. 200%)
         val resHeaderRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1787,7 +1787,7 @@ class HorizonSidebarOverlay(
                 trackBgPaint,
             )
 
-            val fraction = ((scaleValue - 50).toFloat() / 50f).coerceIn(0f, 1f)
+            val fraction = ((scaleValue - 50).toFloat() / 150f).coerceIn(0f, 1f)
             val thumbCenterX = trackLeft + trackWidth * fraction
             if (lastFillWidth != trackWidth) {
                 lastFillWidth = trackWidth
@@ -1864,7 +1864,7 @@ class HorizonSidebarOverlay(
             val trackLeft = padX
             val trackRight = (width.toFloat() - padX).coerceAtLeast(trackLeft + 1f)
             val fraction = ((touchX - trackLeft) / (trackRight - trackLeft)).coerceIn(0f, 1f)
-            val nextScale = GameSidebarMath.clampResolutionScale((50f + fraction * 50f).roundToInt())
+            val nextScale = GameSidebarMath.clampResolutionScale((50f + fraction * 150f).roundToInt())
             if (nextScale != scaleValue) {
                 scaleValue = nextScale
                 invalidate()

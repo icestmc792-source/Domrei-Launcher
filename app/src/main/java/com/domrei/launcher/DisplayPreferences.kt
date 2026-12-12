@@ -39,7 +39,7 @@ class DisplayPreferences(context: Context) {
         }
         val legacy = runCatching {
             prefs.getInt(KEY_RES_SCALE, DEFAULT_RES_SCALE)
-        }.getOrDefault(DEFAULT_RES_SCALE).coerceIn(25, 100)
+        }.getOrDefault(DEFAULT_RES_SCALE).coerceIn(25, 200)
         if (prefs.contains(KEY_RES_SCALE)) {
             sharedStore.saveResolutionScale(legacy)
         }
@@ -47,7 +47,7 @@ class DisplayPreferences(context: Context) {
     }
 
     fun saveResolutionScale(scale: Int) {
-        val clamped = scale.coerceIn(25, 100)
+        val clamped = scale.coerceIn(25, 200)
         prefs.edit()
             .putInt(KEY_RES_SCALE, clamped)
             .apply()

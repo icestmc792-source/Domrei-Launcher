@@ -141,7 +141,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         }.getOrNull()
         initialLaunchSpec = earlySpec
         displayPrefsStore = GameDisplayPreferencesStore(this)
-        val specScale = (earlySpec?.resolutionScale ?: 100).coerceIn(25, 100)
+        val specScale = (earlySpec?.resolutionScale ?: 100).coerceIn(25, 200)
         val persistedScale = displayPrefsStore.loadResolutionScale()
         resolutionScale = persistedScale ?: specScale
         if (persistedScale == null) {

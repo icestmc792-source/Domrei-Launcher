@@ -252,7 +252,7 @@ class HorizonActivity : NativeActivity() {
             resolveResolutionPreview = { scale ->
                 // Horizon renders at its graphics resolution scale, from 50% up; below that the
                 // client clamps, so show what it will really use.
-                val factor = scale.coerceIn(50, 100) / 100f
+                val factor = scale.coerceIn(50, 200) / 100f
                 val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
                 val height = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
                 (width * factor).roundToInt() to (height * factor).roundToInt()

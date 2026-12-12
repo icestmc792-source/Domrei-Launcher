@@ -569,7 +569,7 @@ class DomreiGameEngine(
             environment = environment,
             windowWidth = request.windowWidth,
             windowHeight = request.windowHeight,
-            resolutionScale = request.resolutionScale.coerceIn(25, 100),
+            resolutionScale = request.resolutionScale.coerceIn(25, 200),
             ignoreNotch = request.ignoreNotch,
             useAngle = request.useAngle,
             useSystemVulkanDriver = request.useSystemVulkanDriver,

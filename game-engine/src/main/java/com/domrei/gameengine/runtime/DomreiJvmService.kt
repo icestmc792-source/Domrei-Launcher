@@ -239,7 +239,7 @@ class DomreiJvmService : Service() {
                 environment = env,
                 windowWidth = json.optInt("windowWidth", 1920),
                 windowHeight = json.optInt("windowHeight", 1080),
-                resolutionScale = json.optInt("resolutionScale", 100).coerceIn(25, 100),
+                resolutionScale = json.optInt("resolutionScale", 100).coerceIn(25, 200),
                 ignoreNotch = json.optBoolean("ignoreNotch", false),
                 useAngle = json.optBoolean("useAngle", false),
                 useSystemVulkanDriver = json.optBoolean("useSystemVulkanDriver", false),

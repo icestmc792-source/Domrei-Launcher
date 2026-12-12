@@ -27,7 +27,7 @@ internal object HorizonGraphics {
 
     /**
      * The launcher's Display resolution scaler, mapped onto Horizon's render scale. Horizon
-     * accepts 50..200%; the launcher slider is 25..100%, so anything below 50 becomes 50.
+     * accepts 50..200%; the launcher slider is 25..200%, so anything below 50 becomes 50.
      */
     fun renderScale(context: Context): Int =
         DisplayPreferences(context).loadResolutionScale().coerceIn(50, 200)
@@ -65,7 +65,7 @@ internal object HorizonGraphics {
     fun syncToLauncher(context: Context, gameDir: File) {
         val values = read(gameDir)
         values["resolutionScale"]?.trim()?.toIntOrNull()?.let { scale ->
-            DisplayPreferences(context).saveResolutionScale(scale.coerceIn(25, 100))
+            DisplayPreferences(context).saveResolutionScale(scale.coerceIn(25, 200))
         }
         values["overlay"]?.trim()?.let { overlay ->
             overlayPreferences(context).edit()

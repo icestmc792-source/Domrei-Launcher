@@ -1329,8 +1329,8 @@ internal fun DisplayAndRendererSettingsContent(
             subtitle = stringResource(R.string.settings_res_scale_description),
             valueLabel = "$resolutionScale%",
             value = resolutionScale.toFloat(),
-            onValueChange = { onResolutionScaleChange(it.roundToInt().coerceIn(25, 100)) },
-            valueRange = 25f..100f,
+            onValueChange = { onResolutionScaleChange(it.roundToInt().coerceIn(25, 200)) },
+            valueRange = 25f..200f,
             modifier = Modifier.fillMaxWidth(),
         )
 

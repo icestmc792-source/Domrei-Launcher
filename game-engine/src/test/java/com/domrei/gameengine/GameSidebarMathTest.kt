@@ -15,7 +15,8 @@ class GameSidebarMathTest {
 
         assertEquals(25, GameSidebarMath.clampResolutionScale(10))
         assertEquals(75, GameSidebarMath.clampResolutionScale(75))
-        assertEquals(100, GameSidebarMath.clampResolutionScale(150))
+        assertEquals(150, GameSidebarMath.clampResolutionScale(150))
+        assertEquals(200, GameSidebarMath.clampResolutionScale(250))
     }
 
     @Test

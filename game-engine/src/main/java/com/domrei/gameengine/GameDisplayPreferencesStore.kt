@@ -19,7 +19,7 @@ class GameDisplayPreferencesStore(private val rootDir: File) {
         get() = File(rootDir, SETTINGS_FILE_NAME)
 
     /**
-     * Loads the persisted resolution scale percentage (`25..100`), or `null` if not yet written.
+     * Loads the persisted resolution scale percentage (`25..200`), or `null` if not yet written.
      */
     @Synchronized
     fun loadResolutionScale(): Int? {
@@ -32,7 +32,7 @@ class GameDisplayPreferencesStore(private val rootDir: File) {
     }
 
     /**
-     * Atomically writes the resolution scale percentage (`25..100`) for both `:app` and `:jvm`.
+     * Atomically writes the resolution scale percentage (`25..200`) for both `:app` and `:jvm`.
      */
     @Synchronized
     fun saveResolutionScale(scale: Int): Int {

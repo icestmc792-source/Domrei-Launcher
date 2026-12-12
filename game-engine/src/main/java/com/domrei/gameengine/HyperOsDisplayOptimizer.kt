@@ -109,7 +109,7 @@ object HyperOsDisplayOptimizer {
         resolutionScale: Int,
         enforceLandscapeFloor: Boolean = false,
     ): Pair<Int, Int> {
-        val safeScale = resolutionScale.coerceIn(25, 100)
+        val safeScale = resolutionScale.coerceIn(25, 200)
         val baseW = if (enforceLandscapeFloor) {
             maxOf(containerWidth, containerHeight).coerceAtLeast(1280)
         } else {
