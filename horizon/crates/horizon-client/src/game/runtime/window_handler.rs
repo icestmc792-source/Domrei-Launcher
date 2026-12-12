@@ -838,7 +838,9 @@ impl Game<'_> {
     /// The item a right-click would use first, as `Minecraft.startUseItem` would: the main hand's,
     /// else the off hand's when the main hand holds nothing. `None` is an empty click.
     fn touch_use_item(&self) -> Option<&str> {
-        let id = |stack: &Option<ItemStack>| -> Option<&str> { stack.as_ref().map(|s| &*s.item) };
+        fn id<'a>(stack: &'a Option<ItemStack>) -> Option<&'a str> {
+            stack.as_ref().map(|s| &*s.item)
+        }
         id(&self.inventory[self.selected]).or_else(|| id(&self.offhand))
     }
 

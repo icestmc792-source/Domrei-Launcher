@@ -10341,7 +10341,7 @@ impl Game<'_> {
                     } else {
                         self.mouse
                             .on_scroll(raw_x, raw_y, discrete, wheel_sensitivity)
-                            .map_or(0.0, |(_, (_, steps))| f64::from(steps.1))
+                            .map_or(0.0, |step| f64::from(step.1.1))
                     };
                     // ScreenEvent.MouseScrolled.Pre: the open screen hears of
                     // the wheel before anything scrolls, and a cancelled turn
