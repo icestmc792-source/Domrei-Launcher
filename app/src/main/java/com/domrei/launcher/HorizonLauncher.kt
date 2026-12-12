@@ -10,6 +10,7 @@ import com.domrei.gameengine.log.EngineLogManager
 import kotlin.math.roundToInt
 import com.domrei.launcher.minecraft.MinecraftInstanceManager
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipInputStream
 
 /**
@@ -59,6 +60,8 @@ internal object HorizonLauncher {
         val logs = File(home, "logs")
         val gameDir = instanceManager.gameDirFor(instance.id)
         listOf(home, resources, logs, gameDir).forEach { it.mkdirs() }
+        val crashReports = File(gameDir, "crash-reports").apply { mkdirs() }
+        linkCrashReports(home, crashReports)
 
         // The launcher's Display settings are Horizon's too: its resolution scale and VSync in
         // the client's own files, so the next start uses what the launcher shows. The client also
@@ -84,6 +87,7 @@ internal object HorizonLauncher {
                 "[Horizon] Game directory: ${gameDir.absolutePath}",
                 "[Horizon] Game log: ${File(home, "logs/latest.log").absolutePath}",
                 "[Horizon] Java: ${javaHome ?: "in-app default"}",
+                "[Horizon] Crash reports: ${crashReports.absolutePath}",
             ),
         )
 
@@ -175,6 +179,39 @@ internal object HorizonLauncher {
             intent = intent,
             extraFlags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION,
         )
+    }
+
+    /**
+     * Horizon writes crash reports under its private home (`crash-reports/`). The player needs
+     * them beside the instance, in `Android/data`, so the instance's folder gets the real
+     * directory and the old home path becomes a symlink to it. Reports from before this change
+     * are moved into the instance on the first launch that uses it.
+     */
+    private fun linkCrashReports(home: File, target: File) {
+        val link = File(home, "crash-reports")
+        val linkPath = link.toPath()
+        runCatching {
+            if (Files.isSymbolicLink(linkPath)) {
+                // A previous instance's link: remove the link, not what it points at.
+                Files.deleteIfExists(linkPath)
+            } else if (link.isDirectory) {
+                link.listFiles()?.forEach { report ->
+                    val destination = File(target, report.name)
+                    if (!report.renameTo(destination)) {
+                        runCatching { report.copyTo(destination, overwrite = false) }
+                        report.delete()
+                    }
+                }
+                link.deleteRecursively()
+            } else if (link.exists()) {
+                link.delete()
+            }
+            Os.symlink(target.absolutePath, link.absolutePath)
+        }.onFailure {
+            HorizonLog.note(
+                "could not put crash reports in ${target.absolutePath}: ${it.message}",
+            )
+        }
     }
 
     /**
