@@ -84,8 +84,8 @@ class HorizonActivity : NativeActivity() {
     /**
      * The HUD is a dialog window above the activity, and this device keeps it above the IME too.
      * Size it to the visible area above the keyboard (as Starling's game lays its HUD out above
-     * `window height − keyboard height`), so the keyboard panel below is never covered. Without a
-     * reported IME height, fall back to the top [HUD_TYPING_FRACTION] of the screen.
+     * `window height − keyboard height`), so the keyboard panel below is never covered. If the
+     * system does not report a keyboard height, the HUD stays full screen rather than guessing.
      */
     private fun setHudForTyping(typing: Boolean) {
         hudTyping = typing
@@ -96,21 +96,21 @@ class HorizonActivity : NativeActivity() {
     private fun applyHudTypingHeight() {
         val window = controlsDialog?.window ?: return
         val full = resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        val visible = if (hudTyping) {
-            if (imeHeightPx > 0) {
-                (full - imeHeightPx).coerceIn(1, full)
-            } else {
-                (full * HUD_TYPING_FRACTION).toInt().coerceIn(1, full)
-            }
-        } else {
-            full
-        }
+        // Only the exact reported keyboard height shrinks the HUD. With no report (the IME inset
+        // not delivered), leave it full screen instead of guessing a percentage.
+        val shrink = hudTyping && imeHeightPx > 0
+        val visible = if (shrink) (full - imeHeightPx).coerceIn(1, full) else full
         val params = window.attributes
         params.gravity = Gravity.TOP
-        params.height = if (hudTyping) visible else WindowManager.LayoutParams.MATCH_PARENT
+        params.height =
+            if (shrink) visible else WindowManager.LayoutParams.MATCH_PARENT
         window.attributes = params
         HorizonLog.note(
-            "hud ${if (hudTyping) "above keyboard ($visible/${full}px)" else "restored"}",
+            if (shrink) {
+                "hud above keyboard ($visible/${full}px)"
+            } else {
+                "hud full screen (no keyboard height)"
+            },
         )
     }
 
@@ -521,8 +521,6 @@ class HorizonActivity : NativeActivity() {
         // Separate from the Java engine's "domrei_game_overlay_prefs": hiding the HUD there must
         // not leave Horizon without on-screen controls, and vice versa.
         private const val PREFS_HORIZON_OVERLAY = "domrei_horizon_overlay_prefs"
-        /** Share of the screen height the HUD keeps while the soft keyboard is open. */
-        private const val HUD_TYPING_FRACTION = 0.45f
         private const val PREFS_APPEARANCE = "domrei_appearance"
         private const val KEY_ACCENT_ARGB = "accent_color_argb"
         private const val KEY_CONTROLS_HIDDEN = "controls_hidden"
