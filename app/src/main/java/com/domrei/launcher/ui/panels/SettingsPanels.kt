@@ -510,6 +510,15 @@ private fun ControlsSettingsContent(
         }
     }
 
+    DomreiSwitchRow(
+        title = stringResource(R.string.settings_controls_dynamic_gestures),
+        subtitle = stringResource(R.string.settings_controls_dynamic_gestures_desc),
+        checked = controlsState.dynamicGestures,
+        onCheckedChange = controlsState.onDynamicGesturesChange,
+        framed = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
     DomreiCard(modifier = Modifier.fillMaxWidth()) {
         DomreiDropdownCard(
             selectedValue = selectedLayout?.name ?: stringResource(R.string.settings_controls_none),

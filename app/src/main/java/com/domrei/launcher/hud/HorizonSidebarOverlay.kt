@@ -246,6 +246,7 @@ class HorizonSidebarOverlay(
     initialOverlayMode: HorizonOverlayMode,
     initialControlsHidden: Boolean = false,
     initialMouseMode: Boolean = false,
+    initialGestureEnabled: Boolean = true,
     initialCursorSpeed: Int = 100,
     initialControlLayouts: List<GameControlLayoutSummary> = emptyList(),
     initialSelectedControlLayoutId: String = "",
@@ -255,6 +256,7 @@ class HorizonSidebarOverlay(
     private val onOverlayModeChanged: (HorizonOverlayMode) -> Unit,
     private val onControlsHiddenChanged: (Boolean) -> Unit = {},
     private val onMouseModeChanged: (Boolean) -> Unit = {},
+    private val onGestureChanged: (Boolean) -> Unit = {},
     private val onCursorSpeedChanged: (Int) -> Unit = {},
     private val onControlLayoutSelected: (GameControlLayoutSummary) -> Unit = {},
 ) : FrameLayout(context) {
@@ -270,6 +272,7 @@ class HorizonSidebarOverlay(
     private var overlayMode: HorizonOverlayMode = initialOverlayMode
     private var controlsHidden: Boolean = initialControlsHidden
     private var mouseMode: Boolean = initialMouseMode
+    private var gestureEnabled: Boolean = initialGestureEnabled
     private var cursorSpeed: Int = initialCursorSpeed.coerceIn(25, 200)
     private var controlLayouts: List<GameControlLayoutSummary> = initialControlLayouts
     private var selectedControlLayoutId: String = initialSelectedControlLayoutId
@@ -314,6 +317,7 @@ class HorizonSidebarOverlay(
     private val overlayDropdownListContainer: LinearLayout
     private val hideControlsSwitchControl: SwitchRowHandle
     private val mouseSwitchControl: SwitchRowHandle
+    private val gestureSwitchControl: SwitchRowHandle
     private val cursorSpeedLabel: TextView
     private val controlsDropdownCurrentView: TextView
     private val controlsDropdownChevronView: DropdownChevronView
@@ -609,6 +613,23 @@ class HorizonSidebarOverlay(
             ),
         )
 
+        controlsCard.addView(createHairlineDivider(topMarginDp = 7, bottomMarginDp = 7))
+
+        // Option 1c: Dynamic gestures over the world (tap places/attacks, hold breaks/uses), as
+        // Minecraft Bedrock does. The client owns the timing and the target.
+        gestureSwitchControl = createSwitchRow(titleRes = R.string.game_sidebar_dynamic_gestures) {
+            gestureEnabled = !gestureEnabled
+            refreshSwitchVisuals(gestureSwitchControl, gestureEnabled, animate = true)
+            onGestureChanged(gestureEnabled)
+        }
+        controlsCard.addView(
+            gestureSwitchControl.rowView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
         val speedRow = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, 0)
@@ -763,6 +784,7 @@ class HorizonSidebarOverlay(
         updateResolutionReadout()
         refreshSwitchVisuals(hideControlsSwitchControl, controlsHidden, animate = false)
         refreshSwitchVisuals(mouseSwitchControl, mouseMode, animate = false)
+        refreshSwitchVisuals(gestureSwitchControl, gestureEnabled, animate = false)
         refreshControlsDropdownUi(animateChevron = false)
         refreshOverlayDropdownUi(animateChevron = false)
     }

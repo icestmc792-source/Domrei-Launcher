@@ -578,24 +578,47 @@ impl Game<'_> {
     }
 }
 
+/// Dynamic world gestures (`Graphics::gesture`): a still finger held on the world becomes a
+/// break/use after [`TOUCH_HOLD`]; released before that it is a tap. A drag is a camera turn, not
+/// a gesture. The button pressed is the game's own left/right, so mining, using and attacking all
+/// follow the client's normal paths.
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy)]
+struct TouchGesture {
+    started: Instant,
+    dragged: bool,
+    engaged: bool,
+    button: Option<MouseButton>,
+}
+
+#[cfg(target_os = "android")]
+static TOUCH_GESTURE: std::sync::Mutex<Option<TouchGesture>> = std::sync::Mutex::new(None);
+
+/// How long a still finger stays down before it becomes a hold (Bedrock's break/use).
+#[cfg(target_os = "android")]
+const TOUCH_HOLD: Duration = Duration::from_millis(350);
+
+#[cfg(target_os = "android")]
+fn lock_touch_gesture() -> std::sync::MutexGuard<'static, Option<TouchGesture>> {
+    TOUCH_GESTURE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(target_os = "android")]
+fn mark_touch_dragged() {
+    if let Some(gesture) = lock_touch_gesture().as_mut() {
+        gesture.dragged = true;
+    }
+}
+
 #[cfg(target_os = "android")]
 impl Game<'_> {
     fn poll_android_input(&mut self, event_loop: &ActiveEventLoop) {
         // The HUD draws its pointer only while a screen is open, never over gameplay.
-        crate::android_input::set_gui_wanted(
-            self.screen != Screen::Playing || self.title.is_some(),
-        );
+        let gui = self.screen != Screen::Playing || self.title.is_some();
+        crate::android_input::set_gui_wanted(gui);
         let events = crate::android_input::take();
-        if events.is_empty() {
-            return;
-        }
-        {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-            static POLLS: AtomicUsize = AtomicUsize::new(0);
-            if POLLS.fetch_add(1, Ordering::Relaxed) < 30 {
-                println!("horizon: poll {} touch event(s)", events.len());
-            }
-        }
         let Some(id) = self.window.as_ref().map(|window| window.id()) else {
             return;
         };
@@ -609,14 +632,35 @@ impl Game<'_> {
                 WindowEvent::Focused(true),
             );
         }
+        let gesture_on = self.settings.horizon.gesture && !gui;
+        if gesture_on {
+            // Even a frame with no events must honour a still finger that became a hold.
+            self.advance_touch_hold(event_loop, id);
+        } else {
+            self.cancel_touch_gesture(event_loop, id);
+        }
+        if events.is_empty() {
+            return;
+        }
+        {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static POLLS: AtomicUsize = AtomicUsize::new(0);
+            if POLLS.fetch_add(1, Ordering::Relaxed) < 30 {
+                println!("horizon: poll {} touch event(s)", events.len());
+            }
+        }
         let device = DeviceId::dummy();
         for event in events {
             match event {
-                crate::android_input::Event::Pointer { x, y, down: _ } => {
-                    ApplicationHandler::window_event(self, event_loop, id, WindowEvent::CursorMoved {
-                        device_id: device,
-                        position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
-                    });
+                crate::android_input::Event::Pointer { x, y, down } => {
+                    if gesture_on {
+                        self.touch_pointer(event_loop, id, x, y, down);
+                    } else {
+                        ApplicationHandler::window_event(self, event_loop, id, WindowEvent::CursorMoved {
+                            device_id: device,
+                            position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
+                        });
+                    }
                 }
                 crate::android_input::Event::Scroll { dx, dy } => {
                     ApplicationHandler::window_event(self, event_loop, id, WindowEvent::MouseWheel {
@@ -639,6 +683,10 @@ impl Game<'_> {
                     });
                 }
                 crate::android_input::Event::Look { dx, dy } => {
+                    if gesture_on {
+                        // A camera turn past the tap slop is not a hold.
+                        mark_touch_dragged();
+                    }
                     if self.screen == Screen::Playing && self.focused {
                         self.note_input(
                             input_trace::InputOrigin::User,
@@ -654,6 +702,170 @@ impl Game<'_> {
                 }
             }
         }
+    }
+
+    /// A down/up edge from the HUD while gestures own the world. A tap on a hotbar slot selects
+    /// that slot; any other down/up is a tap (run when released) or a hold (run once [`TOUCH_HOLD`]
+    /// passes, then released with the finger).
+    fn touch_pointer(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: winit::window::WindowId,
+        x: f32,
+        y: f32,
+        down: bool,
+    ) {
+        if down {
+            let mut state = lock_touch_gesture();
+            if state.is_some() {
+                return;
+            }
+            if let Some(slot) = self.hotbar_slot_at(x, y) {
+                drop(state);
+                self.android_key(event_loop, 49 + slot as u16, true);
+                self.android_key(event_loop, 49 + slot as u16, false);
+                return;
+            }
+            *state = Some(TouchGesture {
+                started: Instant::now(),
+                dragged: false,
+                engaged: false,
+                button: None,
+            });
+            return;
+        }
+        let gesture = lock_touch_gesture().take();
+        let Some(gesture) = gesture else {
+            return;
+        };
+        if gesture.engaged {
+            if let Some(button) = gesture.button {
+                self.android_mouse(event_loop, id, button, false);
+            }
+        } else if !gesture.dragged {
+            let button = self.touch_tap_button();
+            self.android_mouse(event_loop, id, button, true);
+            self.android_mouse(event_loop, id, button, false);
+        }
+    }
+
+    /// A still finger that has stayed [`TOUCH_HOLD`] becomes a break/use, pressed and held until
+    /// the finger lifts.
+    fn advance_touch_hold(&mut self, event_loop: &ActiveEventLoop, id: winit::window::WindowId) {
+        let mut press = None;
+        {
+            let mut state = lock_touch_gesture();
+            if let Some(gesture) = state.as_mut()
+                && !gesture.engaged
+                && !gesture.dragged
+                && gesture.started.elapsed() >= TOUCH_HOLD
+            {
+                let button = self.touch_hold_button();
+                gesture.engaged = true;
+                gesture.button = Some(button);
+                press = Some(button);
+            }
+        }
+        if let Some(button) = press {
+            self.android_mouse(event_loop, id, button, true);
+        }
+    }
+
+    /// Gestures were turned off (or a screen opened) mid-touch: let go of a held button.
+    fn cancel_touch_gesture(&mut self, event_loop: &ActiveEventLoop, id: winit::window::WindowId) {
+        let gesture = lock_touch_gesture().take();
+        if let Some(gesture) = gesture
+            && let Some(button) = gesture.button
+        {
+            self.android_mouse(event_loop, id, button, false);
+        }
+    }
+
+    /// The button a short tap uses: attack a living entity under the crosshair, else place/use a
+    /// block or an item that acts on tap (buckets, bone meal, boats, …), else swing.
+    fn touch_tap_button(&self) -> MouseButton {
+        if self.crosshair_living().is_some_and(|alive| alive) {
+            return MouseButton::Left;
+        }
+        let held = self.inventory.get(self.selected).and_then(Option::as_ref);
+        let id = held.map_or("", |stack| &*stack.item);
+        let places = self.items().get(id).is_some_and(|info| info.block.is_some());
+        let acts = horizon_client_render::touch::item_uses_on_tap(id)
+            || horizon_client_render::touch::projectile_crosshair(id);
+        if places || acts {
+            MouseButton::Right
+        } else {
+            MouseButton::Left
+        }
+    }
+
+    /// The button a hold uses: attack when a living entity is under the crosshair, else use a
+    /// held item that works over time (food, bow, shield, …), else break the block.
+    fn touch_hold_button(&self) -> MouseButton {
+        if self.crosshair_living().is_some_and(|alive| alive) {
+            return MouseButton::Left;
+        }
+        let held = self.inventory.get(self.selected).and_then(Option::as_ref);
+        let id = held.map_or("", |stack| &*stack.item);
+        let use_over_time = self
+            .items()
+            .get(id)
+            .is_some_and(|info| info.food.is_some() || info.consumable.is_some())
+            || matches!(
+                id,
+                "minecraft:bow"
+                    | "minecraft:crossbow"
+                    | "minecraft:trident"
+                    | "minecraft:spyglass"
+                    | "minecraft:brush"
+                    | "minecraft:shield"
+                    | "minecraft:goat_horn"
+            );
+        if use_over_time {
+            MouseButton::Right
+        } else {
+            MouseButton::Left
+        }
+    }
+
+    /// The hotbar slot under a HUD touch, in GUI pixels: the client knows its own GUI scale and
+    /// render size, so a tap lines up at any resolution scale.
+    fn hotbar_slot_at(&self, x: f32, y: f32) -> Option<usize> {
+        let renderer = self.renderer.as_ref()?;
+        let scale = HudBatch::new(
+            [renderer.config.width, renderer.config.height],
+            self.settings.gui_scale_inputs(),
+        )
+        .scale;
+        if !(scale > 0.0) {
+            return None;
+        }
+        let width = renderer.config.width as f32 / scale;
+        let height = renderer.config.height as f32 / scale;
+        horizon_client_render::touch::hotbar_slot(width, height, [x / scale, y / scale])
+    }
+
+    fn android_mouse(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: winit::window::WindowId,
+        button: MouseButton,
+        pressed: bool,
+    ) {
+        ApplicationHandler::window_event(
+            self,
+            event_loop,
+            id,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state: if pressed {
+                    ElementState::Pressed
+                } else {
+                    ElementState::Released
+                },
+                button,
+            },
+        );
     }
 
     /// The launcher and the HUD sidebar own Horizon's graphics settings file. Re-read it when it

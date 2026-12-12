@@ -52,6 +52,12 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     /** Whether the drawn pointer may be shown at all (menus yes, gameplay no). */
     var cursorAllowed: () -> Boolean = { true }
 
+    /**
+     * Over the world, the client owns tap/hold gestures (place/attack on tap, break/use on hold).
+     * The HUD then forwards only the down/up edges, not a synthetic click on a tap.
+     */
+    var gestureMode: Boolean = false
+
     private var activeId = MotionEvent.INVALID_POINTER_ID
     private var cursorPointer = MotionEvent.INVALID_POINTER_ID
     private var lastX = 0f
@@ -109,6 +115,7 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
         // even with the mouse option on: the client hides the pointer there (`cursorAllowed`).
         if (mouseMode && cursorAllowed()) return cursorTouch(event)
         val menu = cursorAllowed()
+        val gesture = gestureMode && !menu
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex
@@ -146,10 +153,14 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                         // A menu: the finger drags a list. The pointer still follows it so a tap
                         // lands where it is; the movement is a wheel scroll, not a camera turn.
                         emitScroll(dx, dy)
-                    } else {
+                    } else if (!gesture || dragged) {
+                        // In gesture mode a turn only starts past the tap slop, so a still finger
+                        // can become a hold instead of being read as a camera drag.
                         onLook?.invoke(dx, dy)
                     }
-                    onPointer?.invoke(x, y, true)
+                    // In gesture mode the client tracks the down/up edges itself; sending a
+                    // pointer on every move would restart its tap timer.
+                    if (!gesture) onPointer?.invoke(x, y, true)
                 }
                 lastX = x
                 lastY = y
@@ -205,7 +216,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     private fun finishLook(x: Float, y: Float) {
         HorizonLog.note("touch up (dragged=$dragged)")
         onPointer?.invoke(x, y, false)
-        if (!dragged) onTap?.invoke(x, y)
+        // Over the world the client decides tap vs hold; a menu still clicks where it is.
+        if (!dragged && !(gestureMode && !cursorAllowed())) onTap?.invoke(x, y)
         activeId = MotionEvent.INVALID_POINTER_ID
         scrollAccX = 0f
         scrollAccY = 0f

@@ -203,6 +203,8 @@
     <string name="action_reinstall">Reinstall</string>
     <string name="settings_controls_layout_title">Controls Layout</string>
     <string name="settings_controls_current_prefix">Current:</string>
+    <string name="settings_controls_dynamic_gestures">Dynamic gestures</string>
+    <string name="settings_controls_dynamic_gestures_desc">Tap to place or attack, hold to break or use.</string>
     <string name="settings_controls_none">None</string>
     <string name="settings_controls_empty_hint">No control layouts yet. Tap New or Import to add one.</string>
     <string name="settings_controls_import_success_format">Imported layout %1$s</string>

@@ -19,12 +19,26 @@ internal object HorizonGraphics {
     const val OVERLAY_PREFS = "domrei_horizon_overlay_prefs"
     const val KEY_FPS_DISPLAY_ENABLED = "fps_display_enabled"
     const val KEY_FPS_OVERLAY_MODE = "fps_overlay_mode"
+    const val KEY_GESTURE_ENABLED = "dynamic_gestures"
 
     fun overlayPreferences(context: Context) =
         context.getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
 
     fun fpsDisplayEnabled(context: Context): Boolean =
         overlayPreferences(context).getBoolean(KEY_FPS_DISPLAY_ENABLED, false)
+
+    /** Dynamic tap/hold gestures over the world (place/attack on tap, break/use on hold). */
+    fun gestureEnabled(context: Context): Boolean =
+        overlayPreferences(context).getBoolean(KEY_GESTURE_ENABLED, true)
+
+    fun setGestureEnabled(context: Context, enabled: Boolean) {
+        overlayPreferences(context).edit().putBoolean(KEY_GESTURE_ENABLED, enabled).apply()
+    }
+
+    /** The sidebar's Gesture switch changed; a running client reloads it within 250 ms. */
+    fun setGestureEnabled(gameDir: File, enabled: Boolean) {
+        update(gameDir, mapOf("gesture" to if (enabled) "true" else "false"))
+    }
 
     /** `fps` or `graph`: the overlay Horizon last used while the switch was on. */
     fun fpsOverlayMode(context: Context): String {
@@ -47,6 +61,7 @@ internal object HorizonGraphics {
             linkedMapOf(
                 "resolutionScale" to renderScale(context).toString(),
                 "overlay" to if (fpsDisplayEnabled(context)) fpsOverlayMode(context) else "off",
+                "gesture" to if (gestureEnabled(context)) "true" else "false",
                 // FIFO presents on the display's vsync; Auto lets Horizon pick Immediate or
                 // Mailbox when vsync is off, which is what keeps the frame rate uncapped.
                 "presentMode" to if (vsync) "fifo" else "auto",
@@ -87,6 +102,9 @@ internal object HorizonGraphics {
                     if (overlay == "graph") "graph" else "fps",
                 )
                 .apply()
+        }
+        values["gesture"]?.trim()?.let { gesture ->
+            setGestureEnabled(context, gesture == "true")
         }
     }
 

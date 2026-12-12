@@ -44,6 +44,15 @@ internal class ControlsLayoutController(
     var layoutImportError by mutableStateOf<String?>(null)
         private set
 
+    var dynamicGestures by mutableStateOf(HorizonGraphics.gestureEnabled(context))
+        private set
+
+    fun updateDynamicGestures(enabled: Boolean) {
+        if (dynamicGestures == enabled) return
+        dynamicGestures = enabled
+        HorizonGraphics.setGestureEnabled(context, enabled)
+    }
+
     suspend fun loadInitial() {
         val activeStore = store ?: return
         val (loaded, selected) = withContext(Dispatchers.IO) {
@@ -153,6 +162,8 @@ internal class ControlsLayoutController(
         },
         isImportingLayout = isImportingLayout,
         layoutImportError = layoutImportError,
+        dynamicGestures = dynamicGestures,
+        onDynamicGesturesChange = ::updateDynamicGestures,
     )
 }
 

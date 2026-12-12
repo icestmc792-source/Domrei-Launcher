@@ -11,6 +11,7 @@
     <string name="game_sidebar_overlay_fps_graph">FPS + Graph</string>
     <string name="game_sidebar_hide_controls">Hide</string>
     <string name="game_sidebar_mouse">Mouse cursor</string>
+    <string name="game_sidebar_dynamic_gestures">Dynamic gestures</string>
     <string name="game_sidebar_cursor_speed">Cursor speed</string>
     <string name="game_sidebar_controls_layout">Controls</string>
     <string name="game_sidebar_controls_current">Current: %1$s</string>

@@ -208,12 +208,14 @@ class HorizonActivity : NativeActivity() {
         }
 
         val mouseMode = overlayPrefs.getBoolean(KEY_MOUSE_MODE, false)
+        val gestureEnabled = HorizonGraphics.gestureEnabled(this)
         val cursorSpeed = overlayPrefs.getInt(KEY_CURSOR_SPEED, DEFAULT_CURSOR_SPEED)
             .coerceIn(25, 200)
         // Empty-screen touches the controls and the sidebar leave alone: a camera drag in a world,
         // a pointer in a screen, a click on a tap. The Java engine gets these from its game surface.
         val root = HorizonTouchRoot(this).apply {
             this.mouseMode = mouseMode
+            this.gestureMode = gestureEnabled
             pointerSpeed = cursorSpeed / 100f
             cursorAllowed = { ring.guiWanted() }
             onPointer = { x, y, down -> ring.pointer(x, y, down) }
@@ -254,6 +256,7 @@ class HorizonActivity : NativeActivity() {
             },
             initialControlsHidden = hidden,
             initialMouseMode = mouseMode,
+            initialGestureEnabled = gestureEnabled,
             initialCursorSpeed = cursorSpeed,
             initialControlLayouts = index.layouts,
             initialSelectedControlLayoutId = index.selectedLayoutId,
@@ -292,6 +295,11 @@ class HorizonActivity : NativeActivity() {
             onMouseModeChanged = { enabled ->
                 root.mouseMode = enabled
                 overlayPrefs.edit().putBoolean(KEY_MOUSE_MODE, enabled).apply()
+            },
+            onGestureChanged = { enabled ->
+                root.gestureMode = enabled
+                HorizonGraphics.setGestureEnabled(this, enabled)
+                gameDir?.let { HorizonGraphics.setGestureEnabled(it, enabled) }
             },
             onCursorSpeedChanged = { percent ->
                 root.pointerSpeed = percent / 100f

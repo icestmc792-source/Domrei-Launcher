@@ -424,4 +424,6 @@ data class ControlsSettingsState(
     val onRequestRemoveLayout: (ControlLayout) -> Unit = {},
     val isImportingLayout: Boolean = false,
     val layoutImportError: String? = null,
+    val dynamicGestures: Boolean = true,
+    val onDynamicGesturesChange: (Boolean) -> Unit = {},
 )
