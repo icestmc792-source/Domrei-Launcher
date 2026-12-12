@@ -131,7 +131,8 @@
 
     <!-- Game Engine & Settings -->
     <string name="settings_category_display_renderer">Display and Renderer</string>
-    <string name="settings_category_java_tweak">Java Tweak</string>
+    <string name="settings_category_java_settings">Java Settings</string>
+    <string name="settings_category_horizon_settings">Horizon Settings</string>
     <string name="settings_category_controls">Controls</string>
     <string name="settings_category_appearance">Appearance</string>
     <string name="settings_bg_title">Background</string>
@@ -166,7 +167,7 @@
     <string name="settings_surface_view_title">Use alternate surface rendering</string>
     <string name="settings_surface_view_description">May help performance in GPU bound scenarios.</string>
     <string name="settings_surface_vsync_title">Force enable VSync</string>
-    <string name="settings_surface_vsync_description">Synchronize frame swaps to display refresh when using alternate surface rendering.</string>
+    <string name="settings_surface_vsync_description">Synchronize frame swaps to the display refresh rate.</string>
     <string name="settings_use_angle_title">Use ANGLE</string>
     <string name="settings_use_angle_description">Allows using ANGLE instead of the system driver. Can fix graphical issues with mods on some GPUs.</string>
     <string name="settings_system_vulkan_title">Use system Vulkan driver</string>

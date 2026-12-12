@@ -118,13 +118,13 @@ internal enum class SettingsCategory(
     @StringRes val titleRes: Int,
     @DrawableRes val iconRes: Int,
 ) {
-    DISPLAY_AND_RENDERER(
-        titleRes = R.string.settings_category_display_renderer,
-        iconRes = R.drawable.ic_display_renderer,
-    ),
-    JAVA_TWEAK(
-        titleRes = R.string.settings_category_java_tweak,
+    JAVA_SETTINGS(
+        titleRes = R.string.settings_category_java_settings,
         iconRes = R.drawable.ic_java_tweak,
+    ),
+    HORIZON_SETTINGS(
+        titleRes = R.string.settings_category_horizon_settings,
+        iconRes = R.drawable.ic_display_renderer,
     ),
     CONTROLS(
         titleRes = R.string.settings_category_controls,
@@ -144,7 +144,7 @@ internal fun SettingsPanelContent(
     controlsState: ControlsSettingsState = ControlsSettingsState(),
 ) {
     val colors = LauncherTheme.colors
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.DISPLAY_AND_RENDERER) }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.JAVA_SETTINGS) }
     val categoryScrollState = rememberScrollState()
     val categoryTabBounds = remember { mutableStateMapOf<SettingsCategory, Pair<Float, Float>>() }
     val indicatorCenterX = remember { Animatable(0f) }
@@ -304,57 +304,14 @@ internal fun SettingsPanelContent(
                 .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets(bottom = 21.dp))),
         ) { category, _ ->
             when (category) {
-                SettingsCategory.DISPLAY_AND_RENDERER -> {
+                SettingsCategory.JAVA_SETTINGS -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DisplayAndRendererSettingsContent(
-                            selectedRendererDescriptor = displayState.selectedRendererDescriptor,
-                            availableRenderers = displayState.availableRenderers,
-                            onRendererSelect = displayState.onRendererSelect,
-                            rendererConfigSpec = displayState.rendererConfigSpec,
-                            rendererConfigState = displayState.rendererConfigState,
-                            rendererConfigSummary = displayState.rendererConfigSummary,
-                            onRendererConfigStateChange = displayState.onRendererConfigStateChange,
-                            onResetRendererConfig = displayState.onResetRendererConfig,
-                            isImportingRendererPlugin = displayState.isImportingRendererPlugin,
-                            rendererPluginImportError = displayState.rendererPluginImportError,
-                            onImportRendererPluginClick = displayState.onImportRendererPluginClick,
-                            onRequestDeletePlugin = displayState.onRequestDeletePlugin,
-                            resolutionScale = displayState.resolutionScale,
-                            onResolutionScaleChange = displayState.onResolutionScaleChange,
-                            ignoreNotch = displayState.ignoreNotch,
-                            onIgnoreNotchChange = displayState.onIgnoreNotchChange,
-                            useAngle = displayState.useAngle,
-                            onUseAngleChange = displayState.onUseAngleChange,
-                            surfaceVsync = displayState.surfaceVsync,
-                            onSurfaceVsyncChange = displayState.onSurfaceVsyncChange,
-                            useSurfaceViewRendering = displayState.useSurfaceViewRendering,
-                            onUseSurfaceViewRenderingChange = displayState.onUseSurfaceViewRenderingChange,
-                            sustainedPerformanceMode = displayState.sustainedPerformanceMode,
-                            onSustainedPerformanceModeChange = displayState.onSustainedPerformanceModeChange,
-                            useSystemVulkanDriver = displayState.useSystemVulkanDriver,
-                            onUseSystemVulkanDriverChange = displayState.onUseSystemVulkanDriverChange,
-                            selectedVulkanDriverDescriptor = displayState.selectedVulkanDriverDescriptor,
-                            availableVulkanDrivers = displayState.availableVulkanDrivers,
-                            onVulkanDriverSelect = displayState.onVulkanDriverSelect,
-                            isImportingVulkanDriver = displayState.isImportingVulkanDriver,
-                            vulkanDriverImportError = displayState.vulkanDriverImportError,
-                            onImportVulkanDriverClick = displayState.onImportVulkanDriverClick,
-                            onRequestDeleteVulkanDriver = displayState.onRequestDeleteVulkanDriver,
-                        )
-                    }
-                }
-                SettingsCategory.JAVA_TWEAK -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                        DisplaySettingsCard(displayState, showJavaRenderer = true)
                         JavaTweakSettingsContent(
                             autoSelectRuntime = javaState.autoSelectRuntime,
                             onAutoSelectRuntimeChange = javaState.onAutoSelectRuntimeChange,
@@ -379,6 +336,16 @@ internal fun SettingsPanelContent(
                             runtimeImportError = javaState.runtimeImportError,
                             onImportRuntimeClick = javaState.onImportRuntimeClick,
                         )
+                    }
+                }
+                SettingsCategory.HORIZON_SETTINGS -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        DisplaySettingsCard(displayState, showJavaRenderer = false)
                     }
                 }
                 SettingsCategory.CONTROLS -> Column(
@@ -996,6 +963,49 @@ internal fun AppearanceSelectorResetRow(
 }
 
 @Composable
+private fun DisplaySettingsCard(
+    displayState: DisplayRendererSettingsState,
+    showJavaRenderer: Boolean,
+) {
+    DisplayAndRendererSettingsContent(
+        showJavaRenderer = showJavaRenderer,
+            selectedRendererDescriptor = displayState.selectedRendererDescriptor,
+            availableRenderers = displayState.availableRenderers,
+            onRendererSelect = displayState.onRendererSelect,
+            rendererConfigSpec = displayState.rendererConfigSpec,
+            rendererConfigState = displayState.rendererConfigState,
+            rendererConfigSummary = displayState.rendererConfigSummary,
+            onRendererConfigStateChange = displayState.onRendererConfigStateChange,
+            onResetRendererConfig = displayState.onResetRendererConfig,
+            isImportingRendererPlugin = displayState.isImportingRendererPlugin,
+            rendererPluginImportError = displayState.rendererPluginImportError,
+            onImportRendererPluginClick = displayState.onImportRendererPluginClick,
+            onRequestDeletePlugin = displayState.onRequestDeletePlugin,
+            resolutionScale = displayState.resolutionScale,
+            onResolutionScaleChange = displayState.onResolutionScaleChange,
+            ignoreNotch = displayState.ignoreNotch,
+            onIgnoreNotchChange = displayState.onIgnoreNotchChange,
+            useAngle = displayState.useAngle,
+            onUseAngleChange = displayState.onUseAngleChange,
+            surfaceVsync = displayState.surfaceVsync,
+            onSurfaceVsyncChange = displayState.onSurfaceVsyncChange,
+            useSurfaceViewRendering = displayState.useSurfaceViewRendering,
+            onUseSurfaceViewRenderingChange = displayState.onUseSurfaceViewRenderingChange,
+            sustainedPerformanceMode = displayState.sustainedPerformanceMode,
+            onSustainedPerformanceModeChange = displayState.onSustainedPerformanceModeChange,
+            useSystemVulkanDriver = displayState.useSystemVulkanDriver,
+            onUseSystemVulkanDriverChange = displayState.onUseSystemVulkanDriverChange,
+            selectedVulkanDriverDescriptor = displayState.selectedVulkanDriverDescriptor,
+            availableVulkanDrivers = displayState.availableVulkanDrivers,
+            onVulkanDriverSelect = displayState.onVulkanDriverSelect,
+            isImportingVulkanDriver = displayState.isImportingVulkanDriver,
+            vulkanDriverImportError = displayState.vulkanDriverImportError,
+            onImportVulkanDriverClick = displayState.onImportVulkanDriverClick,
+            onRequestDeleteVulkanDriver = displayState.onRequestDeleteVulkanDriver,
+        )
+}
+
+@Composable
 internal fun DisplayAndRendererSettingsContent(
     selectedRendererDescriptor: RendererDescriptor,
     availableRenderers: List<RendererDescriptor>,
@@ -1030,6 +1040,7 @@ internal fun DisplayAndRendererSettingsContent(
     vulkanDriverImportError: String? = null,
     onImportVulkanDriverClick: () -> Unit = {},
     onRequestDeleteVulkanDriver: (VulkanDriverInfo) -> Unit = {},
+    showJavaRenderer: Boolean = true,
 ) {
     val colors = LauncherTheme.colors
     var isRendererDropdownOpen by remember { mutableStateOf(false) }
@@ -1042,6 +1053,7 @@ internal fun DisplayAndRendererSettingsContent(
     }
 
     DomreiCard(modifier = Modifier.fillMaxWidth()) {
+        if (showJavaRenderer) {
         // 1. MojoLauncher Renderer Selector + External Plugins
         DomreiDropdownCard(
             selectedValue = selectedRendererDescriptor.displayName,
@@ -1322,6 +1334,7 @@ internal fun DisplayAndRendererSettingsContent(
         }
 
         DomreiDivider()
+        }
 
         // 3. Resolution Scaler
         DomreiLabeledSlider(
@@ -1494,21 +1507,23 @@ internal fun DisplayAndRendererSettingsContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        DomreiDivider()
+        if (showJavaRenderer) {
+            DomreiDivider()
 
-        // 8. Use Alternate Surface Rendering (SurfaceView vs TextureView)
-        DomreiSwitchRow(
-            title = stringResource(R.string.settings_surface_view_title),
-            subtitle = stringResource(R.string.settings_surface_view_description),
-            checked = useSurfaceViewRendering,
-            onCheckedChange = onUseSurfaceViewRenderingChange,
-            framed = false,
-            modifier = Modifier.fillMaxWidth(),
-        )
+            // 8. Use Alternate Surface Rendering (SurfaceView vs TextureView)
+            DomreiSwitchRow(
+                title = stringResource(R.string.settings_surface_view_title),
+                subtitle = stringResource(R.string.settings_surface_view_description),
+                checked = useSurfaceViewRendering,
+                onCheckedChange = onUseSurfaceViewRenderingChange,
+                framed = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
-        // 9. Force Enable VSync (only applicable when alternate surface rendering is active)
+        // 9. Force Enable VSync (the Java surface, or Horizon's present mode)
         AnimatedVisibility(
-            visible = useSurfaceViewRendering,
+            visible = !showJavaRenderer || useSurfaceViewRendering,
             enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
         ) {
@@ -1525,17 +1540,19 @@ internal fun DisplayAndRendererSettingsContent(
             }
         }
 
-        DomreiDivider()
+        if (showJavaRenderer) {
+            DomreiDivider()
 
-        // 10. Use ANGLE (GLES wrapper backend override)
-        DomreiSwitchRow(
-            title = stringResource(R.string.settings_use_angle_title),
-            subtitle = stringResource(R.string.settings_use_angle_description),
-            checked = useAngle,
-            onCheckedChange = onUseAngleChange,
-            framed = false,
-            modifier = Modifier.fillMaxWidth(),
-        )
+            // 10. Use ANGLE (GLES wrapper backend override)
+            DomreiSwitchRow(
+                title = stringResource(R.string.settings_use_angle_title),
+                subtitle = stringResource(R.string.settings_use_angle_description),
+                checked = useAngle,
+                onCheckedChange = onUseAngleChange,
+                framed = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
