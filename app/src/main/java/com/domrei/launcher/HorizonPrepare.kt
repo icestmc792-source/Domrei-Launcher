@@ -7,10 +7,17 @@ import java.io.File
 import java.util.zip.ZipFile
 
 /**
- * Horizon's resources are prepared by `horizon-prepare` from the player's own Minecraft copy.
- * Preparing them runs Java exporters, so this launcher does not prepare: it accepts an already
- * prepared `resources` folder (for example, one made by an earlier version) and runs the
- * preparer's `--check`, which uses no Java, to confirm it is complete before starting the game.
+ * Runs Horizon's own preparer (`horizon-prepare`) before the game activity starts.
+ *
+ * Preparing with the Java exporters happens at build time (`.github/workflows/horizon-resources.yml`)
+ * and the generated data ships in the APK as `assets/horizon-generated.zip`. On the device the
+ * launcher downloads the pinned game files, extracts that bundle, and has the native preparer copy
+ * the assets, sounds and the extras (`--assets-only`, `sounds`, ...): all of it is Java-free. The
+ * preparer's own `--check` confirms the folder is complete before the game starts.
+ *
+ * The APK ships the binary as `lib/arm64-v8a/libhorizon_prepare.so`. The app targets API 28, so it
+ * may execute a binary from its own files: it is copied to `files/horizon/prepare/` once and made
+ * executable. (`targetSdk` 29+ would refuse that exec.)
  */
 internal object HorizonPrepare {
     private const val BUNDLED = "lib/arm64-v8a/libhorizon_prepare.so"

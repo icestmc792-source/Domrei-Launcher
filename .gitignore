@@ -21,6 +21,8 @@ game-engine/build
 # Generated: Horizon native client and its preparer root (see app/build.gradle.kts)
 app/src/main/jniLibs/arm64-v8a/libmain.so
 app/src/main/assets/horizon-root.zip
+# Generated data from the build-time Java exporters (Horizon generated resources workflow)
+app/src/main/assets/horizon-generated.zip
 
 # Local build artifacts from the Android port (rebuild with horizon-android-port/README.md)
 .kotlin/

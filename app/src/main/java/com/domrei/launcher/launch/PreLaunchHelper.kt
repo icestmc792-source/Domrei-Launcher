@@ -64,7 +64,7 @@ internal fun buildPreLaunchSnapshot(
         )
         add(
             DownloadFileItem(
-                fileName = context.getString(R.string.launch_step_prepare_runtime, "Java 25"),
+                fileName = context.getString(R.string.launch_step_prepare_resources),
                 sizeMb = 19f,
                 progress = progressFor(PreLaunchStage.PREPARE),
                 status = statusFor(PreLaunchStage.PREPARE),

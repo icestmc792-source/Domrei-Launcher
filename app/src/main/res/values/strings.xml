@@ -64,6 +64,7 @@
     <string name="launch_verifying_file_detail">Checking: %1$s</string>
     <string name="launch_verify_files_failed">Game file verification failed</string>
     <string name="launch_step_prepare_runtime">Java runtime (%1$s)</string>
+    <string name="launch_step_prepare_resources">Horizon resources</string>
     <string name="launch_step_prepare_renderer">Renderer (%1$s)</string>
     <string name="launch_step_build_spec">Build launch config</string>
     <string name="launch_title_preparing_format">Preparing %1$s</string>

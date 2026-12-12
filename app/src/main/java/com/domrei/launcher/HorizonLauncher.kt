@@ -19,9 +19,10 @@ import java.util.zip.ZipInputStream
  *
  * The client takes `--resources`, `--game-dir`, `--home` and `--session-file` on the command line
  * on desktop; Android starts it without arguments, so [com.domrei.launcher] passes them as the
- * `HORIZON_*` variables instead. Resource preparation itself is not run here: it uses Java
- * exporters, and this launcher is Java-free. The game starts only after the native
- * `horizon-prepare --check` accepts an already prepared resources folder.
+ * `HORIZON_*` variables instead. Resource preparation is Java-free and runs before this: the
+ * launcher downloads the pinned game files, overlays the generated data bundled in the APK, and
+ * lets the native preparer copy the assets (see [HorizonPrepare]). The game starts only after the
+ * native `horizon-prepare --check` accepts the prepared resources folder.
  */
 internal object HorizonLauncher {
     /** Where Horizon's own files (prepared resources, logs, the preparer root) live. */
