@@ -211,6 +211,46 @@ fun LauncherScreen(
     val instanceManager = remember(context) { MinecraftInstanceManager(context) }
     val refreshControlsLayoutSelectionRef = remember { arrayOf<(() -> Unit)?>(null) }
     val refreshDisplayResolutionRef = remember { arrayOf<(() -> Unit)?>(null) }
+    // The overlay screen (the control layout editor, or Horizon itself) is started behind the
+    // play-button expand overlay. When it finishes, this Activity resumes with the overlay still
+    // at fullscreen black, so collapse it back and refresh anything the overlay may have changed
+    // (a saved control layout, a display preference). Without this the launcher returns to a
+    // stuck black screen.
+    DisposableEffect(hostLifecycleOwner) {
+        val owner = hostLifecycleOwner ?: return@DisposableEffect onDispose {}
+        var hasPausedOnce = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                hasPausedOnce = true
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                if (ui.gameActivityStartedForTransition) {
+                    ui.gameActivityStartedForTransition = false
+                    coroutineScope.launch {
+                        ui.playLaunchExpand.animateTo(
+                            targetValue = 0f,
+                            animationSpec = PlayCollapseSpring,
+                        )
+                        ui.isPlayTransitionActive = false
+                        ui.transitionSourcePosInRoot = null
+                        ui.transitionSourceSizePx = null
+                        ui.transitionLabelTitle = ""
+                        ui.launchingInstanceName = ""
+                        if (hasPausedOnce) {
+                            refreshControlsLayoutSelectionRef[0]?.invoke()
+                            refreshDisplayResolutionRef[0]?.invoke()
+                        }
+                    }
+                } else if (hasPausedOnce) {
+                    refreshControlsLayoutSelectionRef[0]?.invoke()
+                    refreshDisplayResolutionRef[0]?.invoke()
+                }
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+        }
+    }
     val displayPrefs = remember(context) { DisplayPreferences(context) }
     val displayPrefsState = remember(displayPrefs) { LauncherDisplayPrefsHolder() }
     val horizonDisplayPrefs = remember(context) {
