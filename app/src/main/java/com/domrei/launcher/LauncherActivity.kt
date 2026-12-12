@@ -242,29 +242,18 @@ fun LauncherScreen(
     var selectedVulkanDriverDescriptor by remember {
         mutableStateOf(VulkanDriverDescriptor.defaultOption())
     }
-    var selectedHorizonVulkanDriverDescriptor by remember {
-        mutableStateOf(VulkanDriverDescriptor.defaultOption())
-    }
-    /** Which engine's selection an imported driver becomes. */
-    var vulkanDriverImportScope by remember { mutableStateOf(VulkanDriverManager.SCOPE_JAVA) }
     var isImportingVulkanDriver by remember { mutableStateOf(false) }
     var vulkanDriverImportError by remember { mutableStateOf<String?>(null) }
     val refreshVulkanDriversAndSelection: () -> Unit = {
         if (!isInPreview) {
             coroutineScope.launch {
-                val (list, selected, horizonSelected) = withContext(Dispatchers.IO) {
+                val (list, selected) = withContext(Dispatchers.IO) {
                     val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                        VulkanDriverManager.SCOPE_JAVA,
-                    )
-                    val horizon = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                        VulkanDriverManager.SCOPE_HORIZON,
-                    )
-                    Triple(all, sel, horizon)
+                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
+                    all to sel
                 }
                 availableVulkanDrivers = list
                 selectedVulkanDriverDescriptor = selected
-                selectedHorizonVulkanDriverDescriptor = horizonSelected
             }
         }
     }
@@ -470,13 +459,8 @@ fun LauncherScreen(
                 }
                 val vulkanJob = async {
                     val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                        VulkanDriverManager.SCOPE_JAVA,
-                    )
-                    val horizon = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                        VulkanDriverManager.SCOPE_HORIZON,
-                    )
-                    Triple(all, sel, horizon)
+                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
+                    all to sel
                 }
                 val memoryJob = async {
                     val bounds = javaPrefs.loadMemoryBounds(deviceAbi)
@@ -501,7 +485,6 @@ fun LauncherScreen(
             if (!hasUserSelectedVulkan) {
                 selectedVulkanDriverDescriptor = loaded.second.second
             }
-            selectedHorizonVulkanDriverDescriptor = loaded.second.third
             memoryBounds = loaded.third.first
             if (!hasUserEditedMemory) {
                 allocatedMemoryMb = loaded.third.second
@@ -977,21 +960,14 @@ fun LauncherScreen(
                 displayPrefs.importVulkanDriverUri(
                     sourceUri = pickedUri,
                     vulkanDriverManager = gameEngine.vulkanDriverManager,
-                    scope = vulkanDriverImportScope,
                 ).onSuccess { imported ->
-                    val (list, selected, horizonSelected) = withContext(Dispatchers.IO) {
+                    val (list, selected) = withContext(Dispatchers.IO) {
                         val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                        val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                            VulkanDriverManager.SCOPE_JAVA,
-                        )
-                        val horizon = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor(
-                            VulkanDriverManager.SCOPE_HORIZON,
-                        )
-                        Triple(all, sel, horizon)
+                        val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
+                        all to sel
                     }
                     availableVulkanDrivers = list
                     selectedVulkanDriverDescriptor = selected
-                    selectedHorizonVulkanDriverDescriptor = horizonSelected
                     Toast.makeText(
                         context,
                         context.getString(R.string.settings_vulkan_driver_import_success_format, imported.displayName),
@@ -1827,18 +1803,12 @@ fun LauncherScreen(
                 selectedVulkanDriverDescriptor = descriptor
                 vulkanDriverImportError = null
                 coroutineScope.launch(Dispatchers.IO) {
-                    gameEngine.vulkanDriverManager.setSelectedDriver(
-                        descriptor.id,
-                        VulkanDriverManager.SCOPE_JAVA,
-                    )
+                    gameEngine.vulkanDriverManager.setSelectedDriver(descriptor.id)
                 }
             },
             isImportingVulkanDriver = isImportingVulkanDriver,
             vulkanDriverImportError = vulkanDriverImportError,
-            onImportVulkanDriverClick = {
-                vulkanDriverImportScope = VulkanDriverManager.SCOPE_JAVA
-                launchVulkanDriverPicker()
-            },
+            onImportVulkanDriverClick = launchVulkanDriverPicker,
             onRequestDeleteVulkanDriver = { driver ->
                 ui.activeDialog = LauncherDialog.ConfirmRemoveVulkanDriver(driver)
             },
@@ -1856,11 +1826,6 @@ fun LauncherScreen(
         horizonDisplayPrefsState.ignoreNotch,
         horizonDisplayPrefsState.surfaceVsync,
         horizonDisplayPrefsState.sustainedPerformanceMode,
-        horizonDisplayPrefsState.useSystemVulkanDriver,
-        selectedHorizonVulkanDriverDescriptor,
-        availableVulkanDrivers,
-        isImportingVulkanDriver,
-        vulkanDriverImportError,
     ) {
         DisplayRendererSettingsState(
             selectedRendererDescriptor = selectedRendererDescriptor,
@@ -1899,32 +1864,15 @@ fun LauncherScreen(
                 horizonDisplayPrefs.saveSustainedPerformanceMode(enabled)
                 horizonDisplayPrefsState.sustainedPerformanceMode = enabled
             },
-            useSystemVulkanDriver = horizonDisplayPrefsState.useSystemVulkanDriver,
-            onUseSystemVulkanDriverChange = { enabled ->
-                horizonDisplayPrefs.saveUseSystemVulkanDriver(enabled)
-                horizonDisplayPrefsState.useSystemVulkanDriver = enabled
-            },
-            selectedVulkanDriverDescriptor = selectedHorizonVulkanDriverDescriptor,
-            availableVulkanDrivers = availableVulkanDrivers,
-            onVulkanDriverSelect = { descriptor ->
-                selectedHorizonVulkanDriverDescriptor = descriptor
-                vulkanDriverImportError = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    gameEngine.vulkanDriverManager.setSelectedDriver(
-                        descriptor.id,
-                        VulkanDriverManager.SCOPE_HORIZON,
-                    )
-                }
-            },
-            isImportingVulkanDriver = isImportingVulkanDriver,
-            vulkanDriverImportError = vulkanDriverImportError,
-            onImportVulkanDriverClick = {
-                vulkanDriverImportScope = VulkanDriverManager.SCOPE_HORIZON
-                launchVulkanDriverPicker()
-            },
-            onRequestDeleteVulkanDriver = { driver ->
-                ui.activeDialog = LauncherDialog.ConfirmRemoveVulkanDriver(driver)
-            },
+            useSystemVulkanDriver = true,
+            onUseSystemVulkanDriverChange = {},
+            selectedVulkanDriverDescriptor = VulkanDriverDescriptor.defaultOption(),
+            availableVulkanDrivers = listOf(VulkanDriverDescriptor.defaultOption()),
+            onVulkanDriverSelect = {},
+            isImportingVulkanDriver = false,
+            vulkanDriverImportError = null,
+            onImportVulkanDriverClick = {},
+            onRequestDeleteVulkanDriver = {},
         )
     }
     val javaState = remember(
@@ -2492,8 +2440,6 @@ internal fun LauncherScreenBody(
                                     selectedRendererDescriptor = displayState.selectedRendererDescriptor,
                                     useSystemVulkanDriver = displayState.useSystemVulkanDriver,
                                     selectedVulkanDriverDescriptor = displayState.selectedVulkanDriverDescriptor,
-                                    horizonUseSystemVulkanDriver = horizonDisplayState.useSystemVulkanDriver,
-                                    horizonVulkanDriverDescriptor = horizonDisplayState.selectedVulkanDriverDescriptor,
                                     resolutionScale = displayState.resolutionScale,
                                     ignoreNotch = displayState.ignoreNotch,
                                     useAngle = displayState.useAngle,

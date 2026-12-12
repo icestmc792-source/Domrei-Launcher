@@ -37,19 +37,6 @@ mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
 
-/// Set when the launcher's custom Vulkan driver gave no device: later instances use the
-/// system loader even though `HORIZON_VULKAN_DRIVER` still names the custom driver.
-static CUSTOM_DRIVER_DISABLED: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
-
-pub fn disable_custom_driver() {
-    CUSTOM_DRIVER_DISABLED.store(true, core::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn custom_driver_disabled() -> bool {
-    CUSTOM_DRIVER_DISABLED.load(core::sync::atomic::Ordering::Relaxed)
-}
-
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
 use core::{borrow::Borrow, ffi::CStr, fmt, marker::PhantomData, mem, num::NonZeroU32};
 

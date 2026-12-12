@@ -346,7 +346,7 @@ internal fun SettingsPanelContent(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DisplaySettingsCard(horizonDisplayState, showJavaRenderer = false, minResolutionScale = 50)
+                        DisplaySettingsCard(horizonDisplayState, showJavaRenderer = false, minResolutionScale = 50, showVulkanDriver = false)
                     }
                 }
                 SettingsCategory.CONTROLS -> Column(
@@ -968,10 +968,12 @@ private fun DisplaySettingsCard(
     displayState: DisplayRendererSettingsState,
     showJavaRenderer: Boolean,
     minResolutionScale: Int = 25,
+    showVulkanDriver: Boolean = true,
 ) {
     DisplayAndRendererSettingsContent(
         showJavaRenderer = showJavaRenderer,
         minResolutionScale = minResolutionScale,
+        showVulkanDriver = showVulkanDriver,
             selectedRendererDescriptor = displayState.selectedRendererDescriptor,
             availableRenderers = displayState.availableRenderers,
             onRendererSelect = displayState.onRendererSelect,
@@ -1045,6 +1047,7 @@ internal fun DisplayAndRendererSettingsContent(
     onRequestDeleteVulkanDriver: (VulkanDriverInfo) -> Unit = {},
     showJavaRenderer: Boolean = true,
     minResolutionScale: Int = 25,
+    showVulkanDriver: Boolean = true,
 ) {
     val colors = LauncherTheme.colors
     var isRendererDropdownOpen by remember { mutableStateOf(false) }
@@ -1369,6 +1372,7 @@ internal fun DisplayAndRendererSettingsContent(
         DomreiDivider()
 
         // 5. Use System Vulkan Driver & Vulkan Driver selector
+        if (showVulkanDriver) {
         DomreiSwitchRow(
             title = stringResource(R.string.settings_system_vulkan_title),
             subtitle = stringResource(R.string.settings_system_vulkan_description),
@@ -1500,6 +1504,7 @@ internal fun DisplayAndRendererSettingsContent(
                     }
                 }
             }
+        }
         }
 
         DomreiDivider()

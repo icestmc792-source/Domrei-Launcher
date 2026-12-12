@@ -551,52 +551,8 @@ pub(crate) fn is_broken_haswell_vulkan(info: &wgpu::AdapterInfo) -> bool {
 }
 /// Opens a device on `backends` alone: its surface, adapter and device, or what
 /// stopped it. `allow_nonconformant` is `open_with_retry`'s second try; a
-/// software adapter is taken only when `allow_cpu`. When the launcher selected a custom
-/// Vulkan driver (`HORIZON_VULKAN_DRIVER`) and it gives no device, the same request is
-/// repeated once on the system driver, so a bad driver cannot keep the game from starting.
+/// software adapter is taken only when `allow_cpu`.
 async fn open_backend(
-    backends: wgpu::Backends,
-    window: &Arc<Window>,
-    offscreen: bool,
-    allow_nonconformant: bool,
-    needs: surface_setup::DeviceNeeds,
-    allow_cpu: bool,
-) -> std::result::Result<Opened, NoDevice> {
-    let custom_driver = backends == wgpu::Backends::VULKAN
-        && std::env::var_os("HORIZON_VULKAN_DRIVER").is_some_and(|path| !path.is_empty());
-    if !custom_driver {
-        return open_backend_once(
-            backends, window, offscreen, allow_nonconformant, needs, allow_cpu,
-        )
-        .await;
-    }
-    let first = open_backend_once(
-        backends, window, offscreen, allow_nonconformant, needs, allow_cpu,
-    )
-    .await;
-    if first.is_ok() {
-        return first;
-    }
-    let why = match &first {
-        Ok(_) => unreachable!("checked above"),
-        Err(NoDevice::Failed(why) | NoDevice::NoAdapter(why)) => why.clone(),
-    };
-    log::warn!(
-        "Horizon renderer: the custom Vulkan driver gave no device ({why}); trying the system driver"
-    );
-    // wgpu-hal stops choosing the custom library for later instances. (This crate forbids
-    // unsafe code, so the environment variable itself is left alone.)
-    #[cfg(target_os = "android")]
-    wgpu_hal::vulkan::disable_custom_driver();
-    open_backend_once(
-        backends, window, offscreen, allow_nonconformant, needs, allow_cpu,
-    )
-    .await
-}
-
-/// `open_backend` on the loader the environment names: custom when `HORIZON_VULKAN_DRIVER`
-/// is set, else the system one.
-async fn open_backend_once(
     backends: wgpu::Backends,
     window: &Arc<Window>,
     offscreen: bool,
