@@ -140,6 +140,7 @@ internal enum class SettingsCategory(
 internal fun SettingsPanelContent(
     appearanceState: AppearanceSettingsState,
     displayState: DisplayRendererSettingsState,
+    horizonDisplayState: DisplayRendererSettingsState,
     javaState: JavaTweakSettingsState,
     controlsState: ControlsSettingsState = ControlsSettingsState(),
 ) {
@@ -345,7 +346,7 @@ internal fun SettingsPanelContent(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DisplaySettingsCard(displayState, showJavaRenderer = false, minResolutionScale = 50)
+                        DisplaySettingsCard(horizonDisplayState, showJavaRenderer = false, minResolutionScale = 50)
                     }
                 }
                 SettingsCategory.CONTROLS -> Column(

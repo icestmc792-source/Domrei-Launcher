@@ -107,6 +107,7 @@ fun UnifiedLeftRailAndPanel(
     accountState: AccountPanelState,
     appearanceState: AppearanceSettingsState,
     displayState: DisplayRendererSettingsState,
+    horizonDisplayState: DisplayRendererSettingsState,
     javaState: JavaTweakSettingsState,
     backdropState: BackdropSurfaceState,
     modifier: Modifier = Modifier,
@@ -315,6 +316,7 @@ fun UnifiedLeftRailAndPanel(
                             LauncherDestination.SETTINGS -> SettingsPanelContent(
                                 appearanceState = appearanceState,
                                 displayState = displayState,
+                                horizonDisplayState = horizonDisplayState,
                                 javaState = javaState,
                                 controlsState = controlsState,
                             )

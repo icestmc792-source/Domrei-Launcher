@@ -17,7 +17,12 @@ import java.io.IOException
  * notch cutout override, resolution scaler, sustained performance, alternate surface rendering,
  * force VSync, ANGLE provider, and Vulkan driver selection.
  */
-class DisplayPreferences(context: Context) {
+enum class DisplayScope { JAVA, HORIZON }
+
+class DisplayPreferences(
+    context: Context,
+    private val scope: DisplayScope = DisplayScope.JAVA,
+) {
     private val appContext = context.applicationContext
     private val prefs by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -26,7 +31,15 @@ class DisplayPreferences(context: Context) {
         GameDisplayPreferencesStore(appContext)
     }
 
+    private fun key(name: String): String =
+        if (scope == DisplayScope.HORIZON) "horizon_$name" else name
+
     fun loadResolutionScale(): Int {
+        if (scope == DisplayScope.HORIZON) {
+            return runCatching { prefs.getInt(key(KEY_RES_SCALE), DEFAULT_RES_SCALE) }
+                .getOrDefault(DEFAULT_RES_SCALE)
+                .coerceIn(HORIZON_MIN_RES_SCALE, 200)
+        }
         val shared = sharedStore.loadResolutionScale()
         if (shared != null) {
             val currentPref = runCatching {
@@ -47,6 +60,12 @@ class DisplayPreferences(context: Context) {
     }
 
     fun saveResolutionScale(scale: Int) {
+        if (scope == DisplayScope.HORIZON) {
+            prefs.edit()
+                .putInt(key(KEY_RES_SCALE), scale.coerceIn(HORIZON_MIN_RES_SCALE, 200))
+                .apply()
+            return
+        }
         val clamped = scale.coerceIn(25, 200)
         prefs.edit()
             .putInt(KEY_RES_SCALE, clamped)
@@ -94,6 +113,7 @@ class DisplayPreferences(context: Context) {
     suspend fun importVulkanDriverUri(
         sourceUri: Uri,
         vulkanDriverManager: VulkanDriverManager,
+        scope: String = VulkanDriverManager.SCOPE_JAVA,
     ): Result<VulkanDriverInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = appContext.contentResolver
@@ -105,11 +125,12 @@ class DisplayPreferences(context: Context) {
     }
 
     private fun loadBoolean(key: String, defaultValue: Boolean): Boolean {
-        return runCatching { prefs.getBoolean(key, defaultValue) }.getOrDefault(defaultValue)
+        return runCatching { prefs.getBoolean(this.key(key), defaultValue) }
+            .getOrDefault(defaultValue)
     }
 
     private fun saveBoolean(key: String, value: Boolean) {
-        prefs.edit().putBoolean(key, value).apply()
+        prefs.edit().putBoolean(this.key(key), value).apply()
     }
 
     companion object {
@@ -121,6 +142,7 @@ class DisplayPreferences(context: Context) {
         private const val KEY_SURFACE_VIEW = "use_surface_view_rendering"
         private const val KEY_SURFACE_VSYNC = "surface_vsync"
         private const val KEY_SUSTAINED_PERF = "sustained_performance_mode"
+        const val HORIZON_MIN_RES_SCALE = 50
         const val DEFAULT_RES_SCALE = 100
         const val DEFAULT_IGNORE_NOTCH = false
         const val DEFAULT_USE_ANGLE = false

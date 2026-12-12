@@ -80,8 +80,11 @@ class VulkanDriverManager(
         internalExecDriversDir = File(context.filesDir, "vulkan_drivers"),
     )
 
-    private val preferenceFile: File
-        get() = File(externalDriversDir, "selected_vulkan_driver.txt")
+    private fun preferenceFile(scope: String): File = File(
+        externalDriversDir,
+        if (scope == SCOPE_HORIZON) "selected_horizon_vulkan_driver.txt"
+        else "selected_vulkan_driver.txt",
+    )
 
     fun getAvailableDrivers(): List<VulkanDriverDescriptor> {
         val list = mutableListOf(VulkanDriverDescriptor.defaultOption())
@@ -132,7 +135,8 @@ class VulkanDriverManager(
         return result.sortedBy { it.displayName.lowercase() }
     }
 
-    fun getSelectedDriverDescriptor(): VulkanDriverDescriptor {
+    fun getSelectedDriverDescriptor(scope: String = SCOPE_JAVA): VulkanDriverDescriptor {
+        val preferenceFile = preferenceFile(scope)
         val savedId = runCatching {
             if (preferenceFile.isFile) preferenceFile.readText().trim() else null
         }.getOrNull()
@@ -143,17 +147,19 @@ class VulkanDriverManager(
             ?: VulkanDriverDescriptor.defaultOption()
     }
 
-    fun getSelectedDriver(): VulkanDriverInfo? = getSelectedDriverDescriptor().driverInfo
+    fun getSelectedDriver(scope: String = SCOPE_JAVA): VulkanDriverInfo? =
+        getSelectedDriverDescriptor(scope).driverInfo
 
-    fun setSelectedDriver(id: String) {
+    fun setSelectedDriver(id: String, scope: String = SCOPE_JAVA) {
         externalDriversDir.mkdirs()
-        preferenceFile.writeText(id.ifBlank { DEFAULT_DRIVER_ID })
+        preferenceFile(scope).writeText(id.ifBlank { DEFAULT_DRIVER_ID })
     }
 
     suspend fun importDriverFromStream(
         inputStream: InputStream,
         originalName: String = "driver.zip",
         abi: RuntimeAbi = RuntimeAbi.detectDeviceAbi(),
+        scope: String = SCOPE_JAVA,
     ): Result<VulkanDriverInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val cacheDir = File(externalDriversDir, ".cache").apply { mkdirs() }
@@ -175,6 +181,7 @@ class VulkanDriverManager(
         archiveFile: File,
         originalName: String = archiveFile.name,
         abi: RuntimeAbi = RuntimeAbi.detectDeviceAbi(),
+        scope: String = SCOPE_JAVA,
     ): Result<VulkanDriverInfo> {
         return runCatching {
             if (!archiveFile.isFile || archiveFile.length() == 0L) {
@@ -263,7 +270,7 @@ class VulkanDriverManager(
                 }
                 File(metaDir, DRIVER_META_FILE).writeText(persistedMeta.toString(2))
 
-                setSelectedDriver(driverId)
+                setSelectedDriver(driverId, scope)
 
                 VulkanDriverInfo(
                     id = driverId,
@@ -292,8 +299,11 @@ class VulkanDriverManager(
         } else {
             deletedMeta
         }
-        if (getSelectedDriverDescriptor().id == driverId) {
-            setSelectedDriver(DEFAULT_DRIVER_ID)
+        if (getSelectedDriverDescriptor(SCOPE_JAVA).id == driverId) {
+            setSelectedDriver(DEFAULT_DRIVER_ID, SCOPE_JAVA)
+        }
+        if (getSelectedDriverDescriptor(SCOPE_HORIZON).id == driverId) {
+            setSelectedDriver(DEFAULT_DRIVER_ID, SCOPE_HORIZON)
         }
         return deletedMeta || deletedExec
     }
@@ -361,6 +371,8 @@ class VulkanDriverManager(
 
     companion object {
         const val DEFAULT_DRIVER_ID = "default"
+        const val SCOPE_JAVA = "java"
+        const val SCOPE_HORIZON = "horizon"
         private const val DRIVER_META_FILE = "driver_meta.json"
         private const val ICD_FILE_NAME = "icd.json"
     }

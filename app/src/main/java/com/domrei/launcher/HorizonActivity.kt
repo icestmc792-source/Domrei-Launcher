@@ -124,7 +124,7 @@ class HorizonActivity : NativeActivity() {
         // The launcher's Display settings apply here as well: the notch switch decides whether
         // the game window may extend into the cutout, and sustained performance caps the SoC the
         // same way the Java engine asks for it.
-        val displayPreferences = DisplayPreferences(this)
+        val displayPreferences = DisplayPreferences(this, DisplayScope.HORIZON)
         configureFullScreenWithCutout(ignoreNotch = displayPreferences.loadIgnoreNotch())
         runCatching {
             window.setSustainedPerformanceMode(displayPreferences.loadSustainedPerformanceMode())
@@ -243,7 +243,7 @@ class HorizonActivity : NativeActivity() {
             // The launcher's Display resolution, and the performance overlay the client draws
             // from its own graphics settings. The client reloads the file when it changes, so
             // the sidebar's controls apply to the running game.
-            initialResolutionScale = DisplayPreferences(this).loadResolutionScale(),
+            initialResolutionScale = DisplayPreferences(this, DisplayScope.HORIZON).loadResolutionScale(),
             initialOverlayMode = if (
                 overlayPrefs.getBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, false)
             ) {
@@ -271,7 +271,7 @@ class HorizonActivity : NativeActivity() {
                     .apply()
             },
             onResolutionScaleCommitted = { scale ->
-                DisplayPreferences(this).saveResolutionScale(scale)
+                DisplayPreferences(this, DisplayScope.HORIZON).saveResolutionScale(scale)
                 gameDir?.let { HorizonGraphics.setResolutionScale(it, scale) }
             },
             onOverlayModeChanged = { mode ->

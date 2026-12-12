@@ -68,7 +68,7 @@ internal object HorizonLauncher {
         runCatching {
             com.domrei.gameengine.MinecraftPerformanceOptimizer.applyOptimalMinecraftOptions(
                 gameDir,
-                DisplayPreferences(context).loadSurfaceVsync(),
+                DisplayPreferences(context, DisplayScope.HORIZON).loadSurfaceVsync(),
             )
         }.onFailure { HorizonLog.note("could not write Horizon options: ${it.message}") }
         HorizonGraphics.applyLauncherSettings(context, gameDir)

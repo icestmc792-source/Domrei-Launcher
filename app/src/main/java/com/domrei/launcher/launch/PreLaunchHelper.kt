@@ -270,6 +270,8 @@ internal suspend fun executePlayLaunch(
     selectedRendererDescriptor: RendererDescriptor,
     useSystemVulkanDriver: Boolean,
     selectedVulkanDriverDescriptor: VulkanDriverDescriptor,
+    horizonUseSystemVulkanDriver: Boolean,
+    horizonVulkanDriverDescriptor: VulkanDriverDescriptor,
     resolutionScale: Int,
     ignoreNotch: Boolean,
     useAngle: Boolean,
@@ -482,15 +484,15 @@ val initialAccount = bridge.selectedAccount
                             logManager = bridge.gameEngine.logManager,
                             javaHome = effectiveJavaHome,
                             account = horizonAccount,
-                            vulkanDriverLibPath = if (useSystemVulkanDriver) {
+                            vulkanDriverLibPath = if (horizonUseSystemVulkanDriver) {
                                 null
                             } else {
-                                selectedVulkanDriverDescriptor.driverInfo?.primaryLibFile?.absolutePath
+                                horizonVulkanDriverDescriptor.driverInfo?.primaryLibFile?.absolutePath
                             },
-                            vulkanIcdPath = if (useSystemVulkanDriver) {
+                            vulkanIcdPath = if (horizonUseSystemVulkanDriver) {
                                 null
                             } else {
-                                selectedVulkanDriverDescriptor.driverInfo?.icdFile?.absolutePath
+                                horizonVulkanDriverDescriptor.driverInfo?.icdFile?.absolutePath
                             },
                         )
                         return
