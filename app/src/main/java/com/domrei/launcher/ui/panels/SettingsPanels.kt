@@ -345,7 +345,7 @@ internal fun SettingsPanelContent(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DisplaySettingsCard(displayState, showJavaRenderer = false)
+                        DisplaySettingsCard(displayState, showJavaRenderer = false, minResolutionScale = 50)
                     }
                 }
                 SettingsCategory.CONTROLS -> Column(
@@ -966,9 +966,11 @@ internal fun AppearanceSelectorResetRow(
 private fun DisplaySettingsCard(
     displayState: DisplayRendererSettingsState,
     showJavaRenderer: Boolean,
+    minResolutionScale: Int = 25,
 ) {
     DisplayAndRendererSettingsContent(
         showJavaRenderer = showJavaRenderer,
+        minResolutionScale = minResolutionScale,
             selectedRendererDescriptor = displayState.selectedRendererDescriptor,
             availableRenderers = displayState.availableRenderers,
             onRendererSelect = displayState.onRendererSelect,
@@ -1041,6 +1043,7 @@ internal fun DisplayAndRendererSettingsContent(
     onImportVulkanDriverClick: () -> Unit = {},
     onRequestDeleteVulkanDriver: (VulkanDriverInfo) -> Unit = {},
     showJavaRenderer: Boolean = true,
+    minResolutionScale: Int = 25,
 ) {
     val colors = LauncherTheme.colors
     var isRendererDropdownOpen by remember { mutableStateOf(false) }
@@ -1337,13 +1340,16 @@ internal fun DisplayAndRendererSettingsContent(
         }
 
         // 3. Resolution Scaler
+        val shownResolutionScale = resolutionScale.coerceIn(minResolutionScale, 200)
         DomreiLabeledSlider(
             title = stringResource(R.string.settings_res_scale_title),
             subtitle = stringResource(R.string.settings_res_scale_description),
-            valueLabel = "$resolutionScale%",
-            value = resolutionScale.toFloat(),
-            onValueChange = { onResolutionScaleChange(it.roundToInt().coerceIn(25, 200)) },
-            valueRange = 25f..200f,
+            valueLabel = "$shownResolutionScale%",
+            value = shownResolutionScale.toFloat(),
+            onValueChange = {
+                onResolutionScaleChange(it.roundToInt().coerceIn(minResolutionScale, 200))
+            },
+            valueRange = minResolutionScale.toFloat()..200f,
             modifier = Modifier.fillMaxWidth(),
         )
 
