@@ -6,7 +6,6 @@ import com.domrei.gameengine.HyperOsDisplayOptimizer
 import com.domrei.launcher.minecraft.DownloadFileItem
 import com.domrei.launcher.minecraft.DownloadStageStatus
 import com.domrei.launcher.minecraft.InstallProgressSnapshot
-import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -206,84 +205,19 @@ val initialAccount = bridge.selectedAccount
 
                         // Java-free preparation: download the pinned game files into data/data,
                         // overlay the generated data bundled in the APK onto the prepared folder
-                        // in Android/data, then let the native preparer copy assets, sounds and
-                        // the extras. No JRE is downloaded or run.
-                        val gameFiles = HorizonLauncher.gameFilesDir(bridge.context)
+                        // in Android/data, and let the native preparer copy assets, sounds and the
+                        // extras. No JRE is downloaded or run. The add-instance flow runs the same
+                        // work eagerly, so it is shared through [HorizonResourceInstaller].
                         val resources = HorizonLauncher.resourcesDir(bridge.context)
-                        report("Checking Horizon resources", 0.01f)
-                        var checked = HorizonPrepare.check(bridge.context, root, resources)
-                        if (checked.isFailure) {
-                            val pinned = HorizonBaseProvisioner.ensurePinnedManifest(
-                                root = root,
-                                version = version,
-                                onProgress = { detail -> report(detail, 0.02f) },
-                            )
-                            val manifest = pinned.exceptionOrNull()
-                            if (manifest != null) {
-                                reportFailure(manifest.message ?: "pinned version file download failed")
-                                delay(2600L)
-                                return
-                            }
-                            val pinnedManifest = pinned.getOrThrow()
-                            val provision = HorizonBaseProvisioner.ensure(
-                                rootDir = gameFiles,
-                                pinnedManifest = pinnedManifest,
-                                version = version,
-                                onProgress = { detail, fraction ->
-                                    report(detail, 0.03f + 0.45f * fraction)
-                                },
-                            )
-                            if (provision.isFailure) {
-                                reportFailure(
-                                    provision.exceptionOrNull()?.message ?: "Minecraft file download failed",
-                                )
-                                delay(2600L)
-                                return
-                            }
-                            report("Installing generated data", 0.5f)
-                            HorizonPrepare.installGenerated(bridge.context, resources)
-                                .onFailure {
-                                    reportFailure(
-                                        it.message ?: "the bundled Horizon resources are missing",
-                                    )
-                                    delay(2600L)
-                                    return
-                                }
-                            report("Importing assets", 0.6f)
-                            val assets = HorizonPrepare.assetsOnly(
-                                bridge.context,
-                                root,
-                                gameFiles,
-                                pinnedManifest,
-                                version,
-                                resources,
-                            )
-                            if (assets.isFailure) {
-                                reportFailure(assets.exceptionOrNull()?.message ?: "asset import failed")
-                                delay(2600L)
-                                return
-                            }
-                            // `assetsOnly` already imported the title panorama, Unifont, the
-                            // built-in packs and the languages; the sounds are the one extra it
-                            // leaves out, so they are copied here before the final check.
-                            if (!File(resources, "assets/minecraft/sounds.json").isFile) {
-                                report("Copying sounds", 0.75f)
-                                HorizonPrepare.addAssets(
-                                    bridge.context,
-                                    "sounds",
-                                    root,
-                                    gameFiles,
-                                    pinnedManifest,
-                                    resources,
-                                )
-                            }
-                            report("Verifying resources", 0.9f)
-                            checked = HorizonPrepare.check(bridge.context, root, resources)
-                        }
-                        if (checked.isFailure) {
+                        val prepared = HorizonResourceInstaller.ensure(
+                            context = bridge.context,
+                            root = root,
+                            version = version,
+                        ) { stage, fraction -> report(stage, fraction) }
+                        if (prepared.isFailure) {
                             reportFailure(
                                 "Horizon resources are not prepared: " +
-                                    (checked.exceptionOrNull()?.message ?: "missing files") +
+                                    (prepared.exceptionOrNull()?.message ?: "missing files") +
                                     "\nResources folder: " + resources.absolutePath,
                             )
                             delay(6000L)

@@ -379,11 +379,26 @@ fun LauncherScreen(
         val task = ui.activeInstallTask ?: return@LaunchedEffect
         if (!task.isInstanceInstall) return@LaunchedEffect
         ui.installSnapshot = null
-        // Horizon instances need no Minecraft Java files: the prepared resources are shared and
-        // the game folder is created empty. Only the instance record is written.
+        fun reportHorizonPrepare(version: String, stage: String, fraction: Float) {
+            ui.installSnapshot = InstallProgressSnapshot(
+                progress = fraction.coerceIn(0f, 1f),
+                currentFileName = stage,
+                downloadedMb = 0f,
+                totalMb = 0f,
+                speedMbPerSec = 0f,
+                statusTitle = "Preparing Horizon $version",
+                statusSubtitle = stage,
+            )
+        }
         if (task.loaderType == InstanceLoaderType.HORIZON) {
             val root = withContext(Dispatchers.IO) { HorizonLauncher.ensureRoot(context) }
             val version = HorizonLauncher.pinnedVersion(root) ?: task.mcVersion
+            // Horizon has no Java instance files: only the instance record is written, and the
+            // game folder stays empty. Every Horizon instance shares the pinned Minecraft files
+            // and the prepared resources, though, so download and prepare them here when they are
+            // missing (shown in this same progress bar) so the first Play starts immediately. When
+            // they already exist this is a quick check. The record is saved first, so a cancelled
+            // or failed download still leaves the instance, and Play retries the same preparation.
             val installed = LauncherInstance(
                 id = task.id,
                 name = task.instanceName,
@@ -394,7 +409,29 @@ fun LauncherScreen(
             instances = instanceManager.loadInstances()
                 .filter { it.loaderType == InstanceLoaderType.HORIZON }
             selectedInstanceId = installed.id
-            delay(700L)
+            reportHorizonPrepare(version, "Checking Horizon resources", 0f)
+            val prepared = HorizonResourceInstaller.ensure(
+                context = context,
+                root = root,
+                version = version,
+            ) { stage, fraction ->
+                reportHorizonPrepare(version, stage, fraction)
+            }
+            if (prepared.isFailure) {
+                val message = prepared.exceptionOrNull()?.message ?: "preparation failed"
+                ui.installSnapshot = InstallProgressSnapshot(
+                    progress = 1f,
+                    currentFileName = message,
+                    downloadedMb = 0f,
+                    totalMb = 0f,
+                    speedMbPerSec = 0f,
+                    statusTitle = "Preparing Horizon $version",
+                    errorMessage = message,
+                )
+                delay(4000L)
+            } else {
+                delay(700L)
+            }
             ui.activeInstallTask = null
             ui.isProgressBarExpanded = false
             return@LaunchedEffect
