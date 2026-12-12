@@ -1054,286 +1054,286 @@ internal fun DisplayAndRendererSettingsContent(
 
     DomreiCard(modifier = Modifier.fillMaxWidth()) {
         if (showJavaRenderer) {
-        // 1. MojoLauncher Renderer Selector + External Plugins
-        DomreiDropdownCard(
-            selectedValue = selectedRendererDescriptor.displayName,
-            expanded = isRendererDropdownOpen,
-            onExpandedChange = { isRendererDropdownOpen = it },
-            label = stringResource(R.string.settings_renderer_title),
-            selectedPrefix = stringResource(R.string.settings_current_renderer_prefix),
-            hasOptions = availableRenderers.isNotEmpty(),
-            framed = false,
-            headerAction = {
-                DomreiButton(
-                    text = stringResource(
-                        if (isImportingRendererPlugin) R.string.action_importing else R.string.action_import,
-                    ),
-                    variant = DomreiButtonVariant.SECONDARY,
-                    enabled = !isImportingRendererPlugin,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    fontSize = 11.sp,
-                    contentSpacing = 5.dp,
-                    leadingContent = {
-                        if (isImportingRendererPlugin) {
-                            CircularProgressIndicator(
-                                color = colors.accent,
-                                strokeWidth = 1.8.dp,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        } else {
-                            DomreiActionButtonIcon(
-                                iconRes = R.drawable.ic_import,
-                                contentDescription = stringResource(R.string.action_import),
-                                size = 13.dp,
-                            )
-                        }
-                    },
-                    onClick = onImportRendererPluginClick,
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (!rendererPluginImportError.isNullOrBlank()) {
-                Text(
-                    text = rendererPluginImportError,
-                    color = colors.errorText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-            }
-            availableRenderers.forEach { descriptor ->
-                val isSelected = descriptor.id == selectedRendererDescriptor.id
-                val pluginInfo = descriptor.pluginInfo
-                DomreiDropdownOption(
-                    selected = isSelected,
-                    onClick = {
-                        onRendererSelect(descriptor)
-                        isRendererDropdownOpen = false
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 1. MojoLauncher Renderer Selector + External Plugins
+            DomreiDropdownCard(
+                selectedValue = selectedRendererDescriptor.displayName,
+                expanded = isRendererDropdownOpen,
+                onExpandedChange = { isRendererDropdownOpen = it },
+                label = stringResource(R.string.settings_renderer_title),
+                selectedPrefix = stringResource(R.string.settings_current_renderer_prefix),
+                hasOptions = availableRenderers.isNotEmpty(),
+                framed = false,
+                headerAction = {
+                    DomreiButton(
+                        text = stringResource(
+                            if (isImportingRendererPlugin) R.string.action_importing else R.string.action_import,
+                        ),
+                        variant = DomreiButtonVariant.SECONDARY,
+                        enabled = !isImportingRendererPlugin,
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                        fontSize = 11.sp,
+                        contentSpacing = 5.dp,
+                        leadingContent = {
+                            if (isImportingRendererPlugin) {
+                                CircularProgressIndicator(
+                                    color = colors.accent,
+                                    strokeWidth = 1.8.dp,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            } else {
+                                DomreiActionButtonIcon(
+                                    iconRes = R.drawable.ic_import,
+                                    contentDescription = stringResource(R.string.action_import),
+                                    size = 13.dp,
+                                )
+                            }
+                        },
+                        onClick = onImportRendererPluginClick,
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (!rendererPluginImportError.isNullOrBlank()) {
+                    Text(
+                        text = rendererPluginImportError,
+                        color = colors.errorText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    )
+                }
+                availableRenderers.forEach { descriptor ->
+                    val isSelected = descriptor.id == selectedRendererDescriptor.id
+                    val pluginInfo = descriptor.pluginInfo
+                    DomreiDropdownOption(
+                        selected = isSelected,
+                        onClick = {
+                            onRendererSelect(descriptor)
+                            isRendererDropdownOpen = false
+                        },
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = descriptor.displayName,
+                                        color = if (isSelected) colors.accent else colors.textPrimary,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (descriptor.isPlugin) {
+                                        InlineTagLabel(
+                                            text = stringResource(R.string.settings_plugin_badge),
+                                            color = colors.accent,
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = descriptor.displayName,
-                                    color = if (isSelected) colors.accent else colors.textPrimary,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    ),
+                                    text = descriptor.subtitle,
+                                    color = colors.textSubtle,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (descriptor.isPlugin) {
-                                    InlineTagLabel(
-                                        text = stringResource(R.string.settings_plugin_badge),
-                                        color = colors.accent,
+                            }
+                            if (pluginInfo != null && !pluginInfo.isInstalledApp) {
+                                DomreiIconButton(
+                                    variant = DomreiButtonVariant.DANGER,
+                                    size = 30.dp,
+                                    onClick = { onRequestDeletePlugin(pluginInfo) },
+                                ) {
+                                    DomreiActionButtonIcon(
+                                        iconRes = R.drawable.ic_remove,
+                                        contentDescription = stringResource(R.string.action_remove),
+                                        size = 14.dp,
                                     )
                                 }
-                            }
-                            Text(
-                                text = descriptor.subtitle,
-                                color = colors.textSubtle,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (pluginInfo != null && !pluginInfo.isInstalledApp) {
-                            DomreiIconButton(
-                                variant = DomreiButtonVariant.DANGER,
-                                size = 30.dp,
-                                onClick = { onRequestDeletePlugin(pluginInfo) },
-                            ) {
-                                DomreiActionButtonIcon(
-                                    iconRes = R.drawable.ic_remove,
-                                    contentDescription = stringResource(R.string.action_remove),
-                                    size = 14.dp,
-                                )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 2. Renderer Configuration (for Configurable Plugins)
-        AnimatedVisibility(
-            visible = rendererConfigSpec.isNotEmpty,
-            enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DomreiDivider()
-                DomreiDropdownCard(
-                    selectedValue = rendererConfigSummary,
-                    expanded = isConfigDropdownOpen,
-                    onExpandedChange = { isConfigDropdownOpen = it },
-                    label = stringResource(R.string.settings_renderer_config_title),
-                    framed = false,
-                    headerAction = {
-                        DomreiButton(
-                            text = stringResource(R.string.action_reset),
-                            variant = DomreiButtonVariant.SECONDARY,
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                            fontSize = 11.sp,
-                            contentSpacing = 5.dp,
-                            leadingContent = {
-                                DomreiActionButtonIcon(iconRes = R.drawable.ic_reset, size = 13.dp)
-                            },
-                            onClick = onResetRendererConfig,
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
+            // 2. Renderer Configuration (for Configurable Plugins)
+            AnimatedVisibility(
+                visible = rendererConfigSpec.isNotEmpty,
+                enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DomreiDivider()
+                    DomreiDropdownCard(
+                        selectedValue = rendererConfigSummary,
+                        expanded = isConfigDropdownOpen,
+                        onExpandedChange = { isConfigDropdownOpen = it },
+                        label = stringResource(R.string.settings_renderer_config_title),
+                        framed = false,
+                        headerAction = {
+                            DomreiButton(
+                                text = stringResource(R.string.action_reset),
+                                variant = DomreiButtonVariant.SECONDARY,
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                fontSize = 11.sp,
+                                contentSpacing = 5.dp,
+                                leadingContent = {
+                                    DomreiActionButtonIcon(iconRes = R.drawable.ic_reset, size = 13.dp)
+                                },
+                                onClick = onResetRendererConfig,
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        rendererConfigSpec.selectables.forEach { selectable ->
-                            var isSelectableOpen by remember(selectable.key) { mutableStateOf(false) }
-                            val currentValue = rendererConfigState.selectedValues[selectable.key]
-                                ?: selectable.defaultValue
-                            val isChecked = if (selectable.checkBeforeUsage) {
-                                rendererConfigState.selectedEnabled[selectable.key] ?: selectable.defaultChecked
-                            } else {
-                                true
-                            }
-                            val displayOptionLabel = selectable.optionLabels[currentValue] ?: currentValue
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rendererConfigSpec.selectables.forEach { selectable ->
+                                var isSelectableOpen by remember(selectable.key) { mutableStateOf(false) }
+                                val currentValue = rendererConfigState.selectedValues[selectable.key]
+                                    ?: selectable.defaultValue
+                                val isChecked = if (selectable.checkBeforeUsage) {
+                                    rendererConfigState.selectedEnabled[selectable.key] ?: selectable.defaultChecked
+                                } else {
+                                    true
+                                }
+                                val displayOptionLabel = selectable.optionLabels[currentValue] ?: currentValue
 
-                            DomreiDropdownCard(
-                                selectedValue = displayOptionLabel,
-                                expanded = isSelectableOpen,
-                                onExpandedChange = { isSelectableOpen = it },
-                                label = selectable.title,
-                                enabled = isChecked,
-                                headerAction = if (selectable.checkBeforeUsage) {
-                                    {
-                                        DomreiSwitch(
-                                            checked = isChecked,
-                                            onCheckedChange = { checked ->
+                                DomreiDropdownCard(
+                                    selectedValue = displayOptionLabel,
+                                    expanded = isSelectableOpen,
+                                    onExpandedChange = { isSelectableOpen = it },
+                                    label = selectable.title,
+                                    enabled = isChecked,
+                                    headerAction = if (selectable.checkBeforeUsage) {
+                                        {
+                                            DomreiSwitch(
+                                                checked = isChecked,
+                                                onCheckedChange = { checked ->
+                                                    onRendererConfigStateChange(
+                                                        rendererConfigState.copy(
+                                                            selectedEnabled = rendererConfigState.selectedEnabled +
+                                                                (selectable.key to checked),
+                                                        ),
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (!selectable.description.isNullOrBlank()) {
+                                        Text(
+                                            text = selectable.description.orEmpty(),
+                                            color = colors.textSubtle,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    selectable.options.forEach { option ->
+                                        val isOptionSelected = option == currentValue
+                                        DomreiDropdownOption(
+                                            selected = isOptionSelected,
+                                            onClick = {
                                                 onRendererConfigStateChange(
                                                     rendererConfigState.copy(
-                                                        selectedEnabled = rendererConfigState.selectedEnabled +
-                                                            (selectable.key to checked),
+                                                        selectedValues = rendererConfigState.selectedValues +
+                                                            (selectable.key to option),
                                                     ),
                                                 )
+                                                isSelectableOpen = false
                                             },
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                if (!selectable.description.isNullOrBlank()) {
-                                    Text(
-                                        text = selectable.description.orEmpty(),
-                                        color = colors.textSubtle,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    )
-                                }
-                                selectable.options.forEach { option ->
-                                    val isOptionSelected = option == currentValue
-                                    DomreiDropdownOption(
-                                        selected = isOptionSelected,
-                                        onClick = {
-                                            onRendererConfigStateChange(
-                                                rendererConfigState.copy(
-                                                    selectedValues = rendererConfigState.selectedValues +
-                                                        (selectable.key to option),
+                                        ) {
+                                            Text(
+                                                text = selectable.optionLabels[option] ?: option,
+                                                color = if (isOptionSelected) colors.accent else colors.textPrimary,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Normal,
                                                 ),
                                             )
-                                            isSelectableOpen = false
-                                        },
-                                    ) {
-                                        Text(
-                                            text = selectable.optionLabels[option] ?: option,
-                                            color = if (isOptionSelected) colors.accent else colors.textPrimary,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Normal,
-                                            ),
-                                        )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        rendererConfigSpec.toggleables.forEach { toggleable ->
-                            val checked = rendererConfigState.toggledKeys[toggleable.key]
-                                ?: toggleable.defaultEnabled
-                            DomreiSwitchRow(
-                                title = toggleable.title,
-                                subtitle = toggleable.description,
-                                checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    onRendererConfigStateChange(
-                                        rendererConfigState.copy(
-                                            toggledKeys = rendererConfigState.toggledKeys +
-                                                (toggleable.key to isChecked),
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-
-                        rendererConfigSpec.customizables.forEach { custom ->
-                            val currentText = rendererConfigState.customValues[custom.key]
-                                ?: custom.defaultValue
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                DomreiTextField(
-                                    value = currentText,
-                                    onValueChange = { next ->
-                                        val filtered = if (custom.isNumber) {
-                                            next.filter { it.isDigit() || it == '-' }
-                                        } else {
-                                            next
-                                        }
+                            rendererConfigSpec.toggleables.forEach { toggleable ->
+                                val checked = rendererConfigState.toggledKeys[toggleable.key]
+                                    ?: toggleable.defaultEnabled
+                                DomreiSwitchRow(
+                                    title = toggleable.title,
+                                    subtitle = toggleable.description,
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
                                         onRendererConfigStateChange(
                                             rendererConfigState.copy(
-                                                customValues = rendererConfigState.customValues +
-                                                    (custom.key to filtered),
+                                                toggledKeys = rendererConfigState.toggledKeys +
+                                                    (toggleable.key to isChecked),
                                             ),
                                         )
                                     },
-                                    label = custom.title,
-                                    placeholder = custom.defaultValue,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                if (!custom.description.isNullOrBlank()) {
-                                    Text(
-                                        text = custom.description.orEmpty(),
-                                        color = colors.textSubtle,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            }
+
+                            rendererConfigSpec.customizables.forEach { custom ->
+                                val currentText = rendererConfigState.customValues[custom.key]
+                                    ?: custom.defaultValue
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    DomreiTextField(
+                                        value = currentText,
+                                        onValueChange = { next ->
+                                            val filtered = if (custom.isNumber) {
+                                                next.filter { it.isDigit() || it == '-' }
+                                            } else {
+                                                next
+                                            }
+                                            onRendererConfigStateChange(
+                                                rendererConfigState.copy(
+                                                    customValues = rendererConfigState.customValues +
+                                                        (custom.key to filtered),
+                                                ),
+                                            )
+                                        },
+                                        label = custom.title,
+                                        placeholder = custom.defaultValue,
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
+                                    if (!custom.description.isNullOrBlank()) {
+                                        Text(
+                                            text = custom.description.orEmpty(),
+                                            color = colors.textSubtle,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        DomreiDivider()
+            DomreiDivider()
         }
 
         // 3. Resolution Scaler
