@@ -25,8 +25,24 @@ import java.util.zip.ZipInputStream
  * native `horizon-prepare --check` accepts the prepared resources folder.
  */
 internal object HorizonLauncher {
-    /** Where Horizon's own files (prepared resources, logs, the preparer root) live. */
+    /** Where Horizon's own files (logs, the preparer root, the extracted preparer) live. */
     fun home(context: Context): File = File(context.filesDir, "horizon")
+
+    /**
+     * The pinned Minecraft files the launcher downloads (versions/, libraries/, assets/ and the
+     * server jar), in the app's private storage (`data/data`). The client reads them from there;
+     * they are not player data.
+     */
+    fun gameFilesDir(context: Context): File = File(context.filesDir, "minecraft")
+
+    /**
+     * The prepared resources: the big folder the client reads (`HORIZON_RESOURCES`). It lives
+     * under `Android/data` beside the instances, so the player can see and manage it.
+     */
+    fun resourcesDir(context: Context): File {
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        return File(base, "horizon/resources")
+    }
 
     /** Horizon's pinned Minecraft version, from the bundled `research-lock.json`. */
     fun pinnedVersion(root: File): String? = runCatching {
@@ -51,7 +67,7 @@ internal object HorizonLauncher {
             return
         }
         val home = home(context)
-        val resources = File(home, "resources")
+        val resources = resourcesDir(context)
         val root = File(home, "root")
         val logs = File(home, "logs")
         val gameDir = instanceManager.gameDirFor(instance.id)

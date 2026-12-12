@@ -83,6 +83,16 @@ phone in a Java-free build. Instead:
 files (like `--prepare`) and copies the client's assets/data and the worldgen bundles, but
 runs no exporter. The generated data it needs comes from the APK bundle.
 
+### Storage layout
+
+- **Downloaded Minecraft files** (`versions/`, `libraries/`, `assets/`, the server jar):
+  `data/data/<pkg>/files/minecraft` — the app's private storage (`HorizonLauncher.gameFilesDir`).
+- **Prepared resources** (the folder the client reads as `HORIZON_RESOURCES`):
+  `Android/data/<pkg>/files/horizon/resources` — beside the instances, so the player can see
+  and manage it (`HorizonLauncher.resourcesDir`).
+- **Preparer root, logs, the extracted preparer:** `data/data/<pkg>/files/horizon`.
+- **Instances, worlds and crash reports:** `Android/data/<pkg>/files/minecraft/instances`.
+
 ## APK size
 
 The launcher package is dominated by the native client, so it is packaged for size:

@@ -204,10 +204,12 @@ val initialAccount = bridge.selectedAccount
                             horizonAccount = updatedAcc
                         }
 
-                        // Java-free preparation: download the pinned game files, overlay the
-                        // generated data bundled in the APK, then let the native preparer copy
-                        // assets, sounds and the extras. No JRE is downloaded or run.
-                        val resources = File(HorizonLauncher.home(bridge.context), "resources")
+                        // Java-free preparation: download the pinned game files into data/data,
+                        // overlay the generated data bundled in the APK onto the prepared folder
+                        // in Android/data, then let the native preparer copy assets, sounds and
+                        // the extras. No JRE is downloaded or run.
+                        val gameFiles = HorizonLauncher.gameFilesDir(bridge.context)
+                        val resources = HorizonLauncher.resourcesDir(bridge.context)
                         report("Checking Horizon resources", 0.01f)
                         var checked = HorizonPrepare.check(bridge.context, root, resources)
                         if (checked.isFailure) {
@@ -224,7 +226,7 @@ val initialAccount = bridge.selectedAccount
                             }
                             val pinnedManifest = pinned.getOrThrow()
                             val provision = HorizonBaseProvisioner.ensure(
-                                rootDir = bridge.instanceManager.rootDir,
+                                rootDir = gameFiles,
                                 pinnedManifest = pinnedManifest,
                                 version = version,
                                 onProgress = { detail, fraction ->
@@ -251,7 +253,7 @@ val initialAccount = bridge.selectedAccount
                             val assets = HorizonPrepare.assetsOnly(
                                 bridge.context,
                                 root,
-                                bridge.instanceManager.rootDir,
+                                gameFiles,
                                 pinnedManifest,
                                 version,
                                 resources,
@@ -270,7 +272,7 @@ val initialAccount = bridge.selectedAccount
                                     bridge.context,
                                     "sounds",
                                     root,
-                                    bridge.instanceManager.rootDir,
+                                    gameFiles,
                                     pinnedManifest,
                                     resources,
                                 )

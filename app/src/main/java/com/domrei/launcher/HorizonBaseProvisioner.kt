@@ -16,7 +16,7 @@ import java.security.MessageDigest
  * what is missing. Horizon does not download the game ("play the pinned version once in your
  * launcher"), so when a Horizon instance is played before those files exist, the launcher fetches
  * them here from the *pinned* manifest (the client jar, the pinned libraries, the asset index and
- * the server jar), into the shared game folder [rootDir].
+ * the server jar), into the app's private `data/data` game folder [rootDir].
  *
  * The pinned manifest is bundled with Horizon's preparer root
  * (`<root>/.local/minecraft/<version>/manifest.json`); using it — not Mojang's current republish —
