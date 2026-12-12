@@ -43,6 +43,8 @@ internal object HorizonLauncher {
         logManager: EngineLogManager,
         javaHome: String? = null,
         account: LauncherAccount? = null,
+        vulkanDriverLibPath: String? = null,
+        vulkanIcdPath: String? = null,
     ) {
         // The client links AAudio, which exists only from Android 8.0 (API 26).
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
@@ -84,6 +86,7 @@ internal object HorizonLauncher {
                 "[Horizon] Game directory: ${gameDir.absolutePath}",
                 "[Horizon] Game log: ${File(home, "logs/latest.log").absolutePath}",
                 "[Horizon] Java: ${javaHome ?: "in-app default"}",
+                "[Horizon] Vulkan driver: ${vulkanDriverLibPath ?: "system"}",
             ),
         )
 
@@ -123,6 +126,16 @@ internal object HorizonLauncher {
             putString("HORIZON_PREPARE_JOBS", "1")
             // The touch HUD writes into this ring; the client reads it and feeds the events to
             // the running game. See HorizonInputRing and horizon-android's input reader.
+            // The launcher's custom Vulkan driver: the client opens this library itself (the
+            // system loader ignores VK_ICD_FILENAMES on Android), and falls back to the system
+            // driver if it gives no device. The ICD is for a driver package that ships a loader.
+            if (!vulkanDriverLibPath.isNullOrBlank()) {
+                putString("HORIZON_VULKAN_DRIVER", vulkanDriverLibPath)
+                if (!vulkanIcdPath.isNullOrBlank()) {
+                    putString("VK_DRIVER_FILES", vulkanIcdPath)
+                    putString("VK_ICD_FILENAMES", vulkanIcdPath)
+                }
+            }
             val inputRing = File(home, "tmp/input.mmap")
             // The file outlives a launch, and the reader starts at index 0: a leftover ring would
             // replay the last session's whole history (look drags included) into the new game, as

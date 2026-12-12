@@ -482,6 +482,16 @@ val initialAccount = bridge.selectedAccount
                             logManager = bridge.gameEngine.logManager,
                             javaHome = effectiveJavaHome,
                             account = horizonAccount,
+                            vulkanDriverLibPath = if (useSystemVulkanDriver) {
+                                null
+                            } else {
+                                selectedVulkanDriverDescriptor.driverInfo?.primaryLibFile?.absolutePath
+                            },
+                            vulkanIcdPath = if (useSystemVulkanDriver) {
+                                null
+                            } else {
+                                selectedVulkanDriverDescriptor.driverInfo?.icdFile?.absolutePath
+                            },
                         )
                         return
                     }

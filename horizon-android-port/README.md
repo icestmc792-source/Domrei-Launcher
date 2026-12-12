@@ -21,6 +21,7 @@ cd horizon
 #   cd horizon
 #   git apply ../horizon-android-port/port.patch
 #   git apply ../horizon-android-port/live-graphics.patch
+#   git apply ../horizon-android-port/custom-vulkan.patch
 #   cargo fetch
 #   bash ../horizon-android-port/vendor-winit.sh third_party/winit
 
@@ -110,6 +111,11 @@ original uncompressed/unsplit package was 199 MB).
   settings and the HUD sidebar's Resolution Scale and FPS Display switches apply to the
   running game. Writes are applied only after the timestamp is stable across two checks, and
   the launcher replaces the file by rename, so a half-written file is never parsed.
+- **Custom Vulkan driver**: the launcher passes its selected driver as
+  `HORIZON_VULKAN_DRIVER` (and its ICD as `VK_DRIVER_FILES`/`VK_ICD_FILENAMES`); wgpu-hal opens
+  that library directly instead of Android's system loader. If it cannot load, or gives no
+  Vulkan device, the client retries once with the system driver, so a bad driver cannot keep
+  the game from starting.
 - **Stability on bionic**:
   - tick/frame lanes = 1 (no rayon helper pool);
   - `horizon-guest-stack` supports Android (160 MiB `RUST_MIN_STACK` thread);
