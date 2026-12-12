@@ -20,6 +20,7 @@ cd horizon
 #   git clone --depth 1 https://github.com/horizon-rust/horizon.git horizon
 #   cd horizon
 #   git apply ../horizon-android-port/port.patch
+#   git apply ../horizon-android-port/live-graphics.patch
 #   cargo fetch
 #   bash ../horizon-android-port/vendor-winit.sh third_party/winit
 
@@ -104,6 +105,11 @@ original uncompressed/unsplit package was 199 MB).
   which calls the same pthread key functions and would recurse. If an
   interrupted build leaves the build script unrun, `touch
   crates/horizon-android/build.rs` before linking, or `--wrap` will be absent.)
+- **Live graphics settings**: the client checks `horizon-graphics.txt` (in the instance's
+  game folder) twice a second and reloads it when it changes, so the launcher's Display
+  settings and the HUD sidebar's Resolution Scale and FPS Display switches apply to the
+  running game. Writes are applied only after the timestamp is stable across two checks, and
+  the launcher replaces the file by rename, so a half-written file is never parsed.
 - **Stability on bionic**:
   - tick/frame lanes = 1 (no rayon helper pool);
   - `horizon-guest-stack` supports Android (160 MiB `RUST_MIN_STACK` thread);

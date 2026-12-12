@@ -1,0 +1,77 @@
+name: Horizon Android libmain
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "horizon/**"
+      - "horizon-android-port/**"
+      - ".github/workflows/horizon-libmain.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  libmain:
+    # Horizon is a large Rust workspace: give the build the whole job budget.
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner starts with ~14 GB free; the Rust target tree needs more.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: horizon-cargo-${{ hashFiles('horizon/Cargo.lock') }}
+          restore-keys: horizon-cargo-
+
+      - name: NDK 27.3
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          add-to-path: false
+
+      - name: Build libmain.so (arm64, API 26, 16 KB segments)
+        working-directory: horizon
+        env:
+          # The workspace is big; two crates at a time keeps rustc under the 16 GiB runner.
+          CARGO_BUILD_JOBS: 2
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          TOOLCHAIN: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+          CC_aarch64_linux_android: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+          AR_aarch64_linux_android: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        run: |
+          cargo rustc -p horizon-android --profile fast --target aarch64-linux-android -- \
+            -C link-arg=-Wl,-z,max-page-size=16384
+          ls -lh target/aarch64-linux-android/fast/libmain.so
+
+      - name: Upload libmain
+        uses: actions/upload-artifact@v4
+        with:
+          name: libmain-arm64
+          path: horizon/target/aarch64-linux-android/fast/libmain.so
+          if-no-files-found: error
+          retention-days: 3

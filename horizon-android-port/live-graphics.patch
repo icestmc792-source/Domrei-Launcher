@@ -1,0 +1,74 @@
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+index 0e007ac4..c6cd2c33 100644
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -649,6 +649,57 @@ impl Game<'_> {
+         }
+     }
+ 
++    /// The launcher and the HUD sidebar own Horizon's graphics settings file. Re-read it when it
++    /// changes so a resolution scale or FPS overlay switch applies without restarting the game.
++    /// A change is read on two checks 250 ms apart, so a write still in progress is never parsed.
++    fn poll_graphics_settings(&mut self) {
++        use std::sync::atomic::{AtomicU64, Ordering};
++        use std::time::{SystemTime, UNIX_EPOCH};
++
++        static LAST_CHECK: AtomicU64 = AtomicU64::new(0);
++        static PENDING: AtomicU64 = AtomicU64::new(0);
++        static APPLIED: AtomicU64 = AtomicU64::new(0);
++
++        let now_ms = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map_or(0, |d| d.as_millis() as u64);
++        if now_ms.saturating_sub(LAST_CHECK.load(Ordering::Relaxed)) < 250 {
++            return;
++        }
++        LAST_CHECK.store(now_ms, Ordering::Relaxed);
++
++        let Some(dir) = Self::options_path().parent().map(|dir| dir.to_path_buf()) else {
++            return;
++        };
++        let path = dir.join(horizon_client::graphics::FILE);
++        let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
++            return;
++        };
++        let stamp = modified
++            .duration_since(UNIX_EPOCH)
++            .map_or(0, |d| d.as_nanos() as u64);
++        if stamp == 0 || stamp == APPLIED.load(Ordering::Relaxed) {
++            return;
++        }
++        // First time this timestamp is seen: wait for the next check, so a half-written file is
++        // never read. A file written twice within 250 ms is read on the check after the second.
++        if PENDING.swap(stamp, Ordering::Relaxed) != stamp {
++            return;
++        }
++
++        let next = horizon_client::graphics::Graphics::load(&dir);
++        APPLIED.store(stamp, Ordering::Relaxed);
++        if next == self.settings.horizon {
++            return;
++        }
++        self.settings.horizon = next;
++        log::info!(
++            "Horizon: graphics settings reloaded from {}",
++            path.display()
++        );
++        self.apply_settings();
++    }
++
+     fn android_key(&mut self, event_loop: &ActiveEventLoop, glfw: u16, pressed: bool) {
+         let Some((physical, logical)) = android_key(glfw) else {
+             println!("horizon: key {glfw} has no Android mapping");
+@@ -910,7 +961,10 @@ impl ApplicationHandler for Game<'_> {
+     }
+     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+         #[cfg(target_os = "android")]
+-        self.poll_android_input(event_loop);
++        {
++            self.poll_android_input(event_loop);
++            self.poll_graphics_settings();
++        }
+         self.idle(event_loop);
+     }
+     /// The application is ending. On macOS, Quit (Cmd+Q) ends it through

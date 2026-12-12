@@ -15,7 +15,6 @@ import android.os.Looper
 import android.system.Os
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -241,7 +240,8 @@ class HorizonActivity : NativeActivity() {
             initialEdge = GameSidebarEdge.entries.firstOrNull { it.name == savedEdge } ?: GameSidebarEdge.LEFT,
             initialEdgeFraction = overlayPrefs.getFloat(KEY_SIDEBAR_FRACTION, 0.5f),
             // The launcher's Display resolution, and the FPS overlay the client draws from its
-            // own graphics settings; both are written back for the next start on change.
+            // own graphics settings. The client reloads the file when it changes, so the
+            // sidebar's controls apply to the running game.
             initialResolutionScale = DisplayPreferences(this).loadResolutionScale(),
             initialFpsEnabled = overlayPrefs.getBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, false),
             initialControlsHidden = hidden,
@@ -266,14 +266,12 @@ class HorizonActivity : NativeActivity() {
             onResolutionScaleCommitted = { scale ->
                 DisplayPreferences(this).saveResolutionScale(scale)
                 gameDir?.let { HorizonGraphics.setResolutionScale(it, scale) }
-                notifyGraphicsSaved()
             },
             onFpsDisplayChanged = { enabled ->
                 overlayPrefs.edit()
                     .putBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, enabled)
                     .apply()
                 gameDir?.let { HorizonGraphics.setFpsDisplay(it, enabled) }
-                notifyGraphicsSaved()
             },
             onControlsHiddenChanged = { controlsHidden ->
                 overlay.setControlsHidden(controlsHidden)
@@ -378,15 +376,6 @@ class HorizonActivity : NativeActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-    }
-
-    /**
-     * The client reads `horizon-graphics.txt` when it starts, so a change made from the sidebar
-     * is saved now and used by the next launch. Say so instead of leaving the control looking
-     * inert.
-     */
-    private fun notifyGraphicsSaved() {
-        Toast.makeText(this, R.string.horizon_graphics_next_launch, Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {

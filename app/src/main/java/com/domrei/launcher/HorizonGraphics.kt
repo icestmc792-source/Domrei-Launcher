@@ -7,9 +7,10 @@ import java.io.File
  * The launcher's side of Horizon's graphics settings.
  *
  * The client keeps them in `horizon-graphics.txt`, beside `options.txt` in the instance's game
- * folder, as `key:value` lines, and reads that file once when it starts. The launcher writes the
- * values the launcher owns (the Display settings and the sidebar's resolution and FPS controls)
- * before each launch, so the next start uses them. Every other line the client saved stays.
+ * folder, as `key:value` lines. The launcher writes the values the launcher owns (the Display
+ * settings and the sidebar's resolution and FPS controls) before each launch, and the client
+ * watches the file while it runs, so a later write applies to the running game as well. Every
+ * other line the client saved stays.
  */
 internal object HorizonGraphics {
     const val FILE = "horizon-graphics.txt"
@@ -46,12 +47,12 @@ internal object HorizonGraphics {
         )
     }
 
-    /** The sidebar's resolution slider committed; the client reads it at the next start. */
+    /** The sidebar's resolution slider committed; a running client reloads it within 250 ms. */
     fun setResolutionScale(gameDir: File, scale: Int) {
         update(gameDir, mapOf("resolutionScale" to scale.coerceIn(50, 200).toString()))
     }
 
-    /** The sidebar's FPS Display switch changed; the client reads it at the next start. */
+    /** The sidebar's FPS Display switch changed; a running client reloads it within 250 ms. */
     fun setFpsDisplay(gameDir: File, enabled: Boolean) {
         update(gameDir, mapOf("overlay" to if (enabled) "fps" else "off"))
     }
@@ -99,7 +100,15 @@ internal object HorizonGraphics {
         pending.forEach { (key, value) -> lines.add("$key:$value") }
         runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(lines.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+            val text = lines.joinToString("\n", postfix = "\n")
+            // Rename over the old file: the running client's watcher must never read a partial
+            // write (it also waits for a stable timestamp, but rename makes it a single step).
+            val temporary = File(file.parentFile, "$FILE.tmp")
+            temporary.writeText(text, Charsets.UTF_8)
+            if (!temporary.renameTo(file)) {
+                file.writeText(text, Charsets.UTF_8)
+                temporary.delete()
+            }
         }.onFailure { HorizonLog.note("could not write $FILE: ${it.message}") }
     }
 }
