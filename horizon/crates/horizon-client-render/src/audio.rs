@@ -78,6 +78,11 @@ const PITCH_GLIDE: f32 = 0.025;
 const RELEASE_GLIDE: f32 = 0.003;
 /// A level below which a glide has arrived, or a released channel is silent.
 const SETTLED: f32 = 1e-5;
+/// A whole-mix gain for Android: phone speakers are quiet and the game's sounds are mastered for
+/// desktop, so the output is lifted a little. The output limiter in `mix` still catches peaks (it
+/// measures the lifted signal, so it limits rather than clips).
+#[cfg(target_os = "android")]
+const OUTPUT_GAIN: f32 = 1.5;
 /// A channel stopped while it played, still fading out (`RELEASE_GLIDE`).
 struct Released {
     samples: Arc<Vec<f32>>,
@@ -1638,6 +1643,11 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
         }
         mixer.mod_audio.retain(|s| !s.chunks.is_empty());
     }
+    // Lift the whole mix on Android before the limiter measures it (see `OUTPUT_GAIN`).
+    #[cfg(target_os = "android")]
+    for s in data.iter_mut() {
+        *s *= OUTPUT_GAIN;
+    }
     // Limit the whole buffer together, preserving waveform and stereo balance
     // instead of flattening each overloaded sample; release over 200 ms
     // (OpenAL Soft's output limiter, `ALC_OUTPUT_LIMITER_SOFT`, releases
@@ -1789,18 +1799,18 @@ fn output_disabled(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<S
 fn open_device(
     device: &cpal::Device,
     mixer: Arc<Mutex<Mixer>>,
-) -> Result<(cpal::Stream, cpal::SupportedStreamConfig)> {
+) -> Result<(cpal::Stream, cpal::StreamConfig)> {
     use cpal::SampleFormat as F;
     let config = device.default_output_config()?;
     let build = |stream_config: &cpal::StreamConfig| match config.sample_format() {
-        F::F32 => build_stream::<f32>(device, &config, stream_config, mixer.clone()),
-        F::F64 => build_stream::<f64>(device, &config, stream_config, mixer.clone()),
-        F::I16 => build_stream::<i16>(device, &config, stream_config, mixer.clone()),
-        F::I32 => build_stream::<i32>(device, &config, stream_config, mixer.clone()),
-        F::I8 => build_stream::<i8>(device, &config, stream_config, mixer.clone()),
-        F::U16 => build_stream::<u16>(device, &config, stream_config, mixer.clone()),
-        F::U32 => build_stream::<u32>(device, &config, stream_config, mixer.clone()),
-        F::U8 => build_stream::<u8>(device, &config, stream_config, mixer.clone()),
+        F::F32 => build_stream::<f32>(device, stream_config, mixer.clone()),
+        F::F64 => build_stream::<f64>(device, stream_config, mixer.clone()),
+        F::I16 => build_stream::<i16>(device, stream_config, mixer.clone()),
+        F::I32 => build_stream::<i32>(device, stream_config, mixer.clone()),
+        F::I8 => build_stream::<i8>(device, stream_config, mixer.clone()),
+        F::U16 => build_stream::<u16>(device, stream_config, mixer.clone()),
+        F::U32 => build_stream::<u32>(device, stream_config, mixer.clone()),
+        F::U8 => build_stream::<u8>(device, stream_config, mixer.clone()),
         other => Err(format!("unsupported sample format {other}").into()),
     };
     let steps = mixer.lock().map_or(0, |m| m.buffer_steps);
@@ -1811,12 +1821,14 @@ fn open_device(
             short.buffer_size
         );
     }
+    let mut used = short.clone();
     let stream = match build(&short) {
         Ok(stream) => stream,
         // A device that refuses the short fixed buffer still plays with cpal's default one.
         Err(e) if short != config.config() => {
             log::info!("Horizon: audio output refused a short buffer ({e}); using the default");
-            build(&config.config())?
+            used = config.config();
+            build(&used)?
         }
         Err(e) => return Err(e),
     };
@@ -1826,7 +1838,7 @@ fn open_device(
         m.lost = None;
         m.stream_errors = StreamErrors::default();
     }
-    Ok((stream, config))
+    Ok((stream, used))
 }
 /// Try one output device for `open`: skip it when it was already tried, log it
 /// when it opens, and keep its error when it does not.
@@ -1843,12 +1855,11 @@ fn try_open_device(
     }
     tried.push(name.clone());
     match open_device(device, mixer) {
-        Ok((stream, config)) => {
+        Ok((stream, opened)) => {
             log::info!(
-                "Horizon: audio output {name} ({} Hz, {} channels, {})",
-                config.sample_rate().0,
-                config.channels(),
-                config.sample_format()
+                "Horizon: audio output {name} ({} Hz, {} channels)",
+                opened.sample_rate.0,
+                opened.channels,
             );
             Some(stream)
         }
@@ -1950,18 +1961,26 @@ fn audio_stream_config(config: &cpal::SupportedStreamConfig, steps: u32) -> cpal
     if let Some(bs) = target_buffer_size(range, steps, |name| std::env::var_os(name)) {
         sc.buffer_size = bs;
     }
+    // Android's audio HAL mixes at 48 kHz, and cpal's default pick is 44.1 kHz (its heuristic
+    // prefers a config containing 44100), so the game's whole output is resampled by AudioFlinger.
+    // That resampled stream comes out quiet and is awkward for the system recorder. 48 kHz stereo
+    // is the rate every device has and keeps the stream on the normal, capturable mixer path.
+    #[cfg(target_os = "android")]
+    {
+        sc.sample_rate = cpal::SampleRate(48_000);
+        sc.channels = 2;
+    }
     sc
 }
 
 #[cfg(feature = "audio")]
 fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
-    config: &cpal::SupportedStreamConfig,
     stream_config: &cpal::StreamConfig,
     mixer: Arc<Mutex<Mixer>>,
 ) -> Result<cpal::Stream> {
-    let rate = config.sample_rate().0;
-    let channels = config.channels() as usize;
+    let rate = stream_config.sample_rate.0;
+    let channels = stream_config.channels as usize;
     let mut scratch = Vec::new();
     let on_error = mixer.clone();
     let stream = device.build_output_stream(
@@ -2138,12 +2157,11 @@ impl Audio {
                 let name = device.name().unwrap_or_else(|_| "unnamed device".into());
                 if name == target {
                     match open_device(&device, mixer.clone()) {
-                        Ok((stream, config)) => {
+                        Ok((stream, opened)) => {
                             log::info!(
-                                "Horizon: audio output {name} ({} Hz, {} channels, {})",
-                                config.sample_rate().0,
-                                config.channels(),
-                                config.sample_format()
+                                "Horizon: audio output {name} ({} Hz, {} channels)",
+                                opened.sample_rate.0,
+                                opened.channels,
                             );
                             return Ok(stream);
                         }
