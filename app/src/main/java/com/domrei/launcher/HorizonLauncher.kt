@@ -19,14 +19,11 @@ import java.util.zip.ZipInputStream
  *
  * The client takes `--resources`, `--game-dir`, `--home` and `--session-file` on the command line
  * on desktop; Android starts it without arguments, so [com.domrei.launcher] passes them as the
- * `HORIZON_*` variables instead. The client prepares its resources from the player's own Minecraft
- * on first start (`horizon-prepare`, in-process) when [HORIZON_PREPARE_ROOT] and a Java runtime are
- * present.
+ * `HORIZON_*` variables instead. Resource preparation itself is not run here: it uses Java
+ * exporters, and this launcher is Java-free. The game starts only after the native
+ * `horizon-prepare --check` accepts an already prepared resources folder.
  */
 internal object HorizonLauncher {
-    /** Horizon's pinned Java major (`research-lock.json`); its exporters need that runtime. */
-    const val PINNED_JAVA_MAJOR = 25
-
     /** Where Horizon's own files (prepared resources, logs, the preparer root) live. */
     fun home(context: Context): File = File(context.filesDir, "horizon")
 
