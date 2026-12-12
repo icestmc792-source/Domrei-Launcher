@@ -16,7 +16,8 @@ import java.nio.channels.FileChannel
  *
  * Slots are 24 bytes: `type, p1, p2, p3, f1, f2`. Types: 1 look/drag (`f1`,`f2` are the pixel
  * delta), 2 mouse button (`p1` button, `p2` pressed), 3 key (`p1` GLFW key code, `p3` pressed),
- * 4 pointer (`f1`,`f2` absolute position, `p1` down), 5 text, 6 scroll (`f1`,`f2` wheel lines).
+ * 4 pointer (`f1`,`f2` absolute position, `p1` down), 5 text, 6 scroll (`f1`,`f2` wheel steps,
+ * fractional for touch drags).
  */
 internal class HorizonInputRing(file: File) {
     private val buffer: MappedByteBuffer
@@ -51,7 +52,10 @@ internal class HorizonInputRing(file: File) {
 
     fun look(dx: Float, dy: Float) = write(TYPE_LOOK, 0, 0, 0, dx, dy)
 
-    /** A menu scroll: `f1`,`f2` are wheel lines (what winit's `LineDelta` carries). */
+    /**
+     * A menu scroll: `f1`,`f2` are wheel steps, whole for a mouse wheel and a fraction of one for a
+     * touch drag (a phone has no notches: the screen moves with the finger).
+     */
     fun scroll(dx: Float, dy: Float) = write(TYPE_SCROLL, 0, 0, 0, dx, dy)
 
     /** An empty-screen touch: an absolute position the game turns from or points with. */

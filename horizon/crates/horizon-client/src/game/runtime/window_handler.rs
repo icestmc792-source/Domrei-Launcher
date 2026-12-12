@@ -663,6 +663,8 @@ impl Game<'_> {
                     }
                 }
                 crate::android_input::Event::Scroll { dx, dy } => {
+                    // The HUD's fractional scroll: flag it so the wheel handler keeps the pixels.
+                    self.touch_scroll_pending = true;
                     ApplicationHandler::window_event(self, event_loop, id, WindowEvent::MouseWheel {
                         device_id: device,
                         delta: winit::event::MouseScrollDelta::LineDelta(dx, dy),

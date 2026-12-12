@@ -1076,6 +1076,9 @@ struct Game<'a> {
     pitch: f32,
     inventory: Vec<Option<ItemStack>>,
     selected: usize,
+    /// The next wheel event comes from the HUD's touch drag (`Event::Scroll`), which means
+    /// pixels, not notches: lists take its fraction instead of accumulating whole steps.
+    touch_scroll_pending: bool,
     carried: Option<ItemStack>,
     craft_grid: Vec<Option<ItemStack>>,
     craft_size: usize,
@@ -10324,7 +10327,22 @@ impl Game<'_> {
                             v
                         }) * wheel_sensitivity
                     };
-                    let d = scaled(raw_y) as f32;
+                    // A mouse wheel turns in whole steps, which only a notched wheel has: it is
+                    // accumulated so a slow spin still turns one notch at a time. A touch drag or a
+                    // smooth pad sends fractions of a step and means pixels, so it goes through as
+                    // is. `d` is what every list scales by, and rows accept fractions already, so
+                    // the list then follows the finger instead of jumping a row at a time.
+                    let smooth = (raw_x != 0.0 && raw_x.trunc() != raw_x)
+                        || (raw_y != 0.0 && raw_y.trunc() != raw_y)
+                        || self.touch_scroll_pending;
+                    self.touch_scroll_pending = false;
+                    let d = if smooth {
+                        scaled(raw_y)
+                    } else {
+                        self.mouse
+                            .on_scroll(raw_x, raw_y, discrete, wheel_sensitivity)
+                            .map_or(0.0, |(_, (_, steps))| f64::from(steps.1))
+                    };
                     // ScreenEvent.MouseScrolled.Pre: the open screen hears of
                     // the wheel before anything scrolls, and a cancelled turn
                     // scrolls nothing — no bundle, no list, slider or
@@ -10397,7 +10415,8 @@ impl Game<'_> {
                     // MouseHandler.onScroll: the hotbar (or the spectator
                     // menu) takes the wheel only when no screen is open; a
                     // book, lectern, sign or prompt drawn over gameplay is one.
-                    if self.hotbar_takes_wheel() {
+                    // Slots step whole: a touch drag's fraction never turns one.
+                    if self.hotbar_takes_wheel() && !smooth {
                         let scroll =
                             self.mouse
                                 .on_scroll(raw_x, raw_y, discrete, wheel_sensitivity);
@@ -10415,16 +10434,17 @@ impl Game<'_> {
                         self.hotbar_wheel_step(wheel, vertical_steps);
                     }
                     if self.screen == Screen::Chat && d != 0.0 {
-                        self.chat_scroll(d);
+                        // Chat's own scroll takes the fraction (`round` there, not truncate).
+                        self.chat_scroll(d as f32);
                     }
                     if self.screen == Screen::Social && d != 0.0 {
-                        self.social_scroll(d);
+                        self.social_scroll(d as f32);
                     }
                     if self.screen == Screen::CommandBlock && d != 0.0 {
-                        self.command_block_scroll(d);
+                        self.command_block_scroll(d as f32);
                     }
                     if self.screen == Screen::Options && d != 0.0 {
-                        self.options_scroll(d)?;
+                        self.options_scroll(d as f32)?;
                     }
                     // AbstractContainerScreen.mouseScrolled: a bundle under the
                     // cursor takes the wheel before the screen's own scrolling.
@@ -10432,26 +10452,26 @@ impl Game<'_> {
                         && d != 0.0
                         && self.bundle_scroll(scaled(raw_x), scaled(raw_y));
                     if self.screen == Screen::Creative && d != 0.0 && !bundle {
-                        self.creative_screen.wheel(f64::from(d), &self.pack.names);
+                        self.creative_screen.wheel(d, &self.pack.names);
                     }
                     if self.screen == Screen::Inventory
                         && d != 0.0
                         && !bundle
-                        && !self.tweak_scroll(d, self.inventory_target().0)
+                        && !self.tweak_scroll(d as f32, self.inventory_target().0)
                     {
-                        self.station_scroll(d);
+                        self.station_scroll(d as f32);
                     }
                     if self.screen == Screen::Stats && d != 0.0 {
-                        self.stats_scroll(d);
+                        self.stats_scroll(d as f32);
                     }
                     if self.screen == Screen::WorldOptions && d != 0.0 {
-                        self.world_options_scroll(d);
+                        self.world_options_scroll(d as f32);
                     }
                     if self.screen == Screen::ServerLinks && d != 0.0 {
-                        self.server_links_scroll(d);
+                        self.server_links_scroll(d as f32);
                     }
                     if self.screen == Screen::DebugOptions && d != 0.0 {
-                        self.debug_options_scroll(d);
+                        self.debug_options_scroll(d as f32);
                     }
                     if self.screen == Screen::HudEditor && d != 0.0 {
                         self.hud_editor_scroll(f64::from(d));
@@ -11551,6 +11571,7 @@ impl<'a> Game<'a> {
             pitch: look.map_or(level.rotation[1], |l| l.1),
             inventory,
             selected: 0,
+            touch_scroll_pending: false,
             carried: None,
             craft_grid: vec![None; 9],
             craft_size: 2,
