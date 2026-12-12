@@ -272,7 +272,6 @@ val initialAccount = bridge.selectedAccount
                                     root,
                                     bridge.instanceManager.rootDir,
                                     pinnedManifest,
-                                    version,
                                     resources,
                                 )
                             }

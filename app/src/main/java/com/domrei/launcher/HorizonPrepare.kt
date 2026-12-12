@@ -61,27 +61,25 @@ internal object HorizonPrepare {
 
     /**
      * The preparer's shared inputs: the bundled root, the player's own Minecraft folder, the
-     * pinned Mojang version JSON (the launcher rewrites its local one) and the server jar the
-     * provisioner downloaded, when it is there.
+     * pinned Mojang version JSON (the launcher rewrites its local one) and where the resources go.
      */
     private fun inputs(
         root: File,
         minecraftDir: File,
         pinnedManifest: File,
-        version: String,
         resources: File,
     ): List<String> = buildList {
         add("--root"); add(root.absolutePath)
         add("--minecraft-dir"); add(minecraftDir.absolutePath)
         add("--version-json"); add(pinnedManifest.absolutePath)
         add("--output"); add(resources.absolutePath)
-        val serverJar = File(minecraftDir, "horizon-server-$version.jar")
-        if (serverJar.isFile) {
-            add("--server-jar"); add(serverJar.absolutePath)
-        }
     }
 
-    /** Imports the client's assets/data and worldgen bundles; no Java is started. */
+    /**
+     * Imports the client's assets/data and worldgen bundles; no Java is started. The server jar
+     * the provisioner downloaded is the import's server side (`--server-jar` is only accepted by
+     * this mode, not by the `sounds`/`languages`/... passes).
+     */
     suspend fun assetsOnly(
         context: Context,
         root: File,
@@ -89,10 +87,17 @@ internal object HorizonPrepare {
         pinnedManifest: File,
         version: String,
         resources: File,
-    ): Result<Unit> = runPreparer(
-        context,
-        listOf("--assets-only") + inputs(root, minecraftDir, pinnedManifest, version, resources),
-    )
+    ): Result<Unit> {
+        val arguments = buildList {
+            add("--assets-only")
+            addAll(inputs(root, minecraftDir, pinnedManifest, resources))
+            val serverJar = File(minecraftDir, "horizon-server-$version.jar")
+            if (serverJar.isFile) {
+                add("--server-jar"); add(serverJar.absolutePath)
+            }
+        }
+        return runPreparer(context, arguments)
+    }
 
     /** Runs one of the Java-free extra passes: sounds, languages, fonts, packs or panorama. */
     suspend fun addAssets(
@@ -101,11 +106,10 @@ internal object HorizonPrepare {
         root: File,
         minecraftDir: File,
         pinnedManifest: File,
-        version: String,
         resources: File,
     ): Result<Unit> = runPreparer(
         context,
-        listOf(kind) + inputs(root, minecraftDir, pinnedManifest, version, resources),
+        listOf(kind) + inputs(root, minecraftDir, pinnedManifest, resources),
     )
 
     private suspend fun runPreparer(context: Context, arguments: List<String>): Result<Unit> =
