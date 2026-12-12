@@ -34,9 +34,7 @@ import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
-import android.widget.ArrayAdapter
 import android.widget.FrameLayout
-import android.widget.ListPopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -276,6 +274,7 @@ class HorizonSidebarOverlay(
     private var controlLayouts: List<GameControlLayoutSummary> = initialControlLayouts
     private var selectedControlLayoutId: String = initialSelectedControlLayoutId
     private var controlsDropdownExpanded: Boolean = false
+    private var overlayDropdownExpanded: Boolean = false
     private var isHoldDragging: Boolean = false
 
     private var morphProgress: Float = 0f
@@ -310,6 +309,9 @@ class HorizonSidebarOverlay(
     private val resolutionValueView: TextView
     private val resolutionSlider: DomreiPercentSlider
     private val overlayCurrentView: TextView
+    private val overlayDropdownChevronView: DropdownChevronView
+    private val overlayDropdownRevealView: LinearLayout
+    private val overlayDropdownListContainer: LinearLayout
     private val hideControlsSwitchControl: SwitchRowHandle
     private val mouseSwitchControl: SwitchRowHandle
     private val cursorSpeedLabel: TextView
@@ -491,12 +493,13 @@ class HorizonSidebarOverlay(
 
         displayCard.addView(createHairlineDivider(topMarginDp = 4, bottomMarginDp = 7))
 
-        // Option 2: Performance overlay (Off, FPS, FPS + Graph)
+        // Option 2: Performance overlay (Off, FPS, FPS + Graph), an inline dropdown styled and
+        // animated like the controls-layout dropdown below (not a floating popup).
         val overlayTrigger = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(4), 0, dp(2))
-            setOnClickListener { showOverlayDropdown(it) }
+            setOnClickListener { toggleOverlayDropdown(!overlayDropdownExpanded) }
         }
         val overlayLabelCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -527,14 +530,39 @@ class HorizonSidebarOverlay(
             overlayLabelCol,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
+        overlayDropdownChevronView = DropdownChevronView(context)
         overlayTrigger.addView(
-            DropdownChevronView(context),
+            overlayDropdownChevronView,
             LinearLayout.LayoutParams(dp(16), dp(16)).apply {
                 leftMargin = dp(8)
             },
         )
         displayCard.addView(
             overlayTrigger,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        // Expanded content block: 1dp borderSubtle divider + 8dp spacer + option list.
+        overlayDropdownListContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        overlayDropdownRevealView = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = GONE
+            addView(createHairlineDivider(topMarginDp = 10, bottomMarginDp = 8))
+            addView(
+                overlayDropdownListContainer,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        displayCard.addView(
+            overlayDropdownRevealView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -736,6 +764,7 @@ class HorizonSidebarOverlay(
         refreshSwitchVisuals(hideControlsSwitchControl, controlsHidden, animate = false)
         refreshSwitchVisuals(mouseSwitchControl, mouseMode, animate = false)
         refreshControlsDropdownUi(animateChevron = false)
+        refreshOverlayDropdownUi(animateChevron = false)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -977,10 +1006,14 @@ class HorizonSidebarOverlay(
 
         dropdownAnimator?.cancel()
         categorySwitchAnimator?.cancel()
-        dropdownProgress = if (controlsDropdownExpanded) 1f else 0f
+        // Only one card is visible at a time, and only its dropdown can be open.
+        dropdownProgress = if (controlsDropdownExpanded || overlayDropdownExpanded) 1f else 0f
         controlsDropdownRevealView.visibility = if (controlsDropdownExpanded) VISIBLE else GONE
-        controlsDropdownRevealView.alpha = dropdownProgress
+        controlsDropdownRevealView.alpha = if (controlsDropdownExpanded) 1f else 0f
         controlsDropdownRevealView.translationY = 0f
+        overlayDropdownRevealView.visibility = if (overlayDropdownExpanded) VISIBLE else GONE
+        overlayDropdownRevealView.alpha = if (overlayDropdownExpanded) 1f else 0f
+        overlayDropdownRevealView.translationY = 0f
 
         refreshCategoryTabStyles()
 
@@ -1173,12 +1206,57 @@ class HorizonSidebarOverlay(
         rebuildControlsDropdownItems()
     }
 
+    private fun refreshOverlayDropdownUi(animateChevron: Boolean) {
+        val targetRotation = if (overlayDropdownExpanded) 180f else 0f
+        overlayDropdownChevronView.animate().cancel()
+        if (animateChevron) {
+            overlayDropdownChevronView.animate()
+                .rotation(targetRotation)
+                .setDuration(220L)
+                .setInterpolator(chevronInterpolator)
+                .start()
+        } else {
+            overlayDropdownChevronView.rotation = targetRotation
+        }
+
+        if (dropdownAnimator?.isRunning != true) {
+            overlayDropdownRevealView.visibility = if (overlayDropdownExpanded) VISIBLE else GONE
+            overlayDropdownRevealView.alpha = if (overlayDropdownExpanded) 1f else 0f
+            overlayDropdownRevealView.translationY = 0f
+        }
+        rebuildOverlayDropdownItems()
+    }
+
     private fun toggleControlsDropdown(expand: Boolean) {
         if (controlsDropdownExpanded == expand && dropdownAnimator?.isRunning != true) return
         controlsDropdownExpanded = expand
+        if (expand) {
+            overlayDropdownExpanded = false
+            overlayDropdownRevealView.visibility = GONE
+            overlayDropdownRevealView.alpha = 0f
+        }
+        runDropdownAnimation(expand, controlsDropdownRevealView, controlsDropdownChevronView)
+    }
 
-        controlsDropdownChevronView.animate().cancel()
-        controlsDropdownChevronView.animate()
+    private fun toggleOverlayDropdown(expand: Boolean) {
+        if (overlayDropdownExpanded == expand && dropdownAnimator?.isRunning != true) return
+        overlayDropdownExpanded = expand
+        if (expand) {
+            controlsDropdownExpanded = false
+            controlsDropdownRevealView.visibility = GONE
+            controlsDropdownRevealView.alpha = 0f
+        }
+        runDropdownAnimation(expand, overlayDropdownRevealView, overlayDropdownChevronView)
+    }
+
+    /** Expands or collapses [reveal] in its card and grows the panel to fit it. */
+    private fun runDropdownAnimation(
+        expand: Boolean,
+        reveal: LinearLayout,
+        chevron: DropdownChevronView,
+    ) {
+        chevron.animate().cancel()
+        chevron.animate()
             .rotation(if (expand) 180f else 0f)
             .setDuration(220L)
             .setInterpolator(chevronInterpolator)
@@ -1187,7 +1265,9 @@ class HorizonSidebarOverlay(
         val screenW = width.takeIf { it > 0 } ?: cachedScreenW
         val screenH = height.takeIf { it > 0 } ?: cachedScreenH
         if (screenW <= 0 || screenH <= 0) {
-            refreshControlsDropdownUi(animateChevron = false)
+            reveal.visibility = if (expand) VISIBLE else GONE
+            reveal.alpha = if (expand) 1f else 0f
+            reveal.translationY = 0f
             refreshExpandedBoundsAndRelayoutPanel()
             return
         }
@@ -1200,11 +1280,11 @@ class HorizonSidebarOverlay(
 
         // Measure both collapsed and expanded heights once up front, then interpolate clipped height
         // on Canvas during the animation with zero per-frame requestLayout passes.
-        controlsDropdownRevealView.visibility = GONE
+        reveal.visibility = GONE
         panelContentLayout.measure(widthSpec, heightSpec)
         dropdownCollapsedPanelH = panelContentLayout.measuredHeight.coerceIn(minPanelH, maxPanelH)
 
-        controlsDropdownRevealView.visibility = VISIBLE
+        reveal.visibility = VISIBLE
         panelContentLayout.measure(widthSpec, heightSpec)
         dropdownExpandedPanelH = panelContentLayout.measuredHeight.coerceIn(minPanelH, maxPanelH)
 
@@ -1226,7 +1306,7 @@ class HorizonSidebarOverlay(
         val startProgress = dropdownProgress
         val endProgress = if (expand) 1f else 0f
         val distance = abs(endProgress - startProgress).coerceIn(0.15f, 1f)
-        controlsDropdownRevealView.setLayerType(LAYER_TYPE_HARDWARE, null)
+        reveal.setLayerType(LAYER_TYPE_HARDWARE, null)
         dropdownAnimator = ValueAnimator.ofFloat(startProgress, endProgress).apply {
             duration = ((if (expand) 260L else 180L) * distance).roundToInt().toLong()
             interpolator = if (expand) dropdownExpandInterpolator else dropdownCollapseInterpolator
@@ -1238,8 +1318,8 @@ class HorizonSidebarOverlay(
                 } else {
                     (p / 0.78f).coerceIn(0f, 1f)
                 }
-                controlsDropdownRevealView.alpha = alphaFrac
-                controlsDropdownRevealView.translationY = -dpF(6) * (1f - p.coerceIn(0f, 1f))
+                reveal.alpha = alphaFrac
+                reveal.translationY = -dpF(6) * (1f - p.coerceIn(0f, 1f))
                 cachedExpandedH = GameSidebarMath.computeAnimatedDropdownPanelHeightPx(
                     collapsedPanelHeightPx = dropdownCollapsedPanelH,
                     expandedPanelHeightPx = dropdownExpandedPanelH,
@@ -1252,24 +1332,24 @@ class HorizonSidebarOverlay(
             addListener(
                 object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) {
-                        controlsDropdownRevealView.setLayerType(LAYER_TYPE_NONE, null)
-                        controlsDropdownRevealView.translationY = 0f
+                        reveal.setLayerType(LAYER_TYPE_NONE, null)
+                        reveal.translationY = 0f
                         dropdownProgress = endProgress
                         if (!expand) {
                             panelBodyScrollView.scrollTo(0, 0)
-                            controlsDropdownRevealView.visibility = GONE
-                            controlsDropdownRevealView.alpha = 0f
+                            reveal.visibility = GONE
+                            reveal.alpha = 0f
                             updateCachedBoundsIfNeeded(screenW, screenH, forceRemeasure = true)
                             applyMorphFrame()
                         } else {
-                            controlsDropdownRevealView.alpha = 1f
+                            reveal.alpha = 1f
                             cachedExpandedH = dropdownExpandedPanelH
                             applyMorphFrame()
                         }
                     }
 
                     override fun onAnimationCancel(animation: Animator) {
-                        controlsDropdownRevealView.setLayerType(LAYER_TYPE_NONE, null)
+                        reveal.setLayerType(LAYER_TYPE_NONE, null)
                     }
                 },
             )
@@ -1280,98 +1360,80 @@ class HorizonSidebarOverlay(
     private fun rebuildControlsDropdownItems() {
         controlsDropdownListContainer.removeAllViews()
         if (controlLayouts.isEmpty()) {
-            val emptyView = TextView(context).apply {
-                setText(R.string.game_sidebar_controls_empty)
-                setTextColor(Color.argb(175, 255, 255, 255))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-            }
-            controlsDropdownListContainer.addView(emptyView)
+            controlsDropdownListContainer.addView(createDropdownEmptyLabel())
             return
         }
 
         controlLayouts.forEachIndexed { index, layout ->
             val selected = layout.id == selectedControlLayoutId
-            val itemRow = TextView(context).apply {
-                text = layout.name
-                setTextColor(if (selected) accentColor else Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                // Matches DomreiDropdownOption: 6dp control radius, surfaceCardSelected fill when active,
-                // transparent background when unselected, no border.
-                background = GradientDrawable().apply {
-                    setColor(if (selected) Color.argb(56, 255, 255, 255) else Color.TRANSPARENT)
-                    cornerRadius = dpF(6)
-                }
-                setOnTouchListener { v, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            v.animate().scaleX(0.98f).scaleY(0.98f).setDuration(80L).start()
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-                        }
-                    }
-                    false
-                }
-                setOnClickListener {
-                    selectedControlLayoutId = layout.id
-                    rebuildControlsDropdownItems()
-                    updateCurrentLayoutLabel(layout)
-                    toggleControlsDropdown(expand = false)
-                    onControlLayoutSelected(layout)
-                }
+            val itemRow = createDropdownOptionRow(layout.name, selected) {
+                selectedControlLayoutId = layout.id
+                rebuildControlsDropdownItems()
+                updateCurrentLayoutLabel(layout)
+                toggleControlsDropdown(expand = false)
+                onControlLayoutSelected(layout)
             }
-            val rowLp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                if (index > 0) topMargin = dp(2)
-            }
-            controlsDropdownListContainer.addView(itemRow, rowLp)
+            controlsDropdownListContainer.addView(itemRow, dropdownRowParams(index))
         }
     }
 
-    private fun showOverlayDropdown(anchor: View) {
-        val modes = HorizonOverlayMode.entries
-        val labels = modes.map { context.getString(it.labelRes) }
-        val adapter = object : ArrayAdapter<String>(
-            context,
-            android.R.layout.simple_list_item_1,
-            labels,
-        ) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val view = super.getView(position, convertView, parent) as TextView
-                view.setTextColor(
-                    if (modes[position] == overlayMode) accentColor else Color.WHITE,
-                )
-                view.textSize = 13f
-                view.setPadding(dp(14), dp(10), dp(14), dp(10))
-                return view
+    private fun rebuildOverlayDropdownItems() {
+        overlayDropdownListContainer.removeAllViews()
+        HorizonOverlayMode.entries.forEachIndexed { index, mode ->
+            val selected = mode == overlayMode
+            val itemRow = createDropdownOptionRow(context.getString(mode.labelRes), selected) {
+                setOverlayMode(mode)
+                rebuildOverlayDropdownItems()
+                toggleOverlayDropdown(expand = false)
             }
+            overlayDropdownListContainer.addView(itemRow, dropdownRowParams(index))
         }
-        ListPopupWindow(context).apply {
-            setAdapter(adapter)
-            anchorView = anchor
-            width = dp(220)
-            isModal = true
-            verticalOffset = dp(2)
-            setBackgroundDrawable(
-                GradientDrawable().apply {
-                    setColor(Color.argb(245, 24, 24, 24))
-                    cornerRadius = dpF(8)
-                    setStroke(dp(1).coerceAtLeast(1), Color.argb(72, 255, 255, 255))
-                },
-            )
-            setOnItemClickListener { _, _, position, _ ->
-                setOverlayMode(HorizonOverlayMode.entries[position])
-                dismiss()
+    }
+
+    private fun createDropdownEmptyLabel(): TextView = TextView(context).apply {
+        setText(R.string.game_sidebar_controls_empty)
+        setTextColor(Color.argb(175, 255, 255, 255))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setPadding(dp(10), dp(9), dp(10), dp(9))
+    }
+
+    private fun dropdownRowParams(index: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            if (index > 0) topMargin = dp(2)
+        }
+
+    /** One option row, styled like `DomreiDropdownOption` (shared by both dropdowns). */
+    private fun createDropdownOptionRow(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ): TextView = TextView(context).apply {
+        text = label
+        setTextColor(if (selected) accentColor else Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(10), dp(9), dp(10), dp(9))
+        // Matches DomreiDropdownOption: 6dp control radius, surfaceCardSelected fill when active,
+        // transparent background when unselected, no border.
+        background = GradientDrawable().apply {
+            setColor(if (selected) Color.argb(56, 255, 255, 255) else Color.TRANSPARENT)
+            cornerRadius = dpF(6)
+        }
+        setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN ->
+                    v.animate().scaleX(0.98f).scaleY(0.98f).setDuration(80L).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
             }
-            show()
+            false
         }
+        setOnClickListener { onClick() }
     }
 
     private fun setOverlayMode(mode: HorizonOverlayMode) {

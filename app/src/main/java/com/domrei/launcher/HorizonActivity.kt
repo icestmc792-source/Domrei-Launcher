@@ -363,12 +363,9 @@ class HorizonActivity : NativeActivity() {
             }
     }
 
-    /** The editor's saved layout, or the built-in one when there is nothing usable on disk. */
-    private fun usableDocument(store: GameControlsStore, layoutId: String): GameControlLayoutDocument {
-        val loaded = store.loadDocument(layoutId)
-        val empty = loaded.buttons.isEmpty() && loaded.dpads.isEmpty() && loaded.joysticks.isEmpty()
-        return if (empty) HorizonDefaultLayout.document() else loaded
-    }
+    /** The editor's saved layout for [layoutId]; an empty one when nothing is saved (no controls). */
+    private fun usableDocument(store: GameControlsStore, layoutId: String): GameControlLayoutDocument =
+        store.loadDocument(layoutId)
 
     /** Edge-to-edge into the cutout, with the system bars hidden, for the HUD's own window. */
     private fun applyFullscreenTo(dialog: Dialog) {
