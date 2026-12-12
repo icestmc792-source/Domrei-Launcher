@@ -339,6 +339,26 @@ fun LauncherScreen(
         val task = ui.activeInstallTask ?: return@LaunchedEffect
         if (!task.isInstanceInstall) return@LaunchedEffect
         ui.installSnapshot = null
+        // Horizon instances need no Minecraft Java files: the prepared resources are shared and
+        // the game folder is created empty. Only the instance record is written.
+        if (task.loaderType == InstanceLoaderType.HORIZON) {
+            val root = withContext(Dispatchers.IO) { HorizonLauncher.ensureRoot(context) }
+            val version = HorizonLauncher.pinnedVersion(root) ?: task.mcVersion
+            val installed = LauncherInstance(
+                id = task.id,
+                name = task.instanceName,
+                mcVersion = version,
+                loaderType = InstanceLoaderType.HORIZON,
+            )
+            instanceManager.saveInstance(installed)
+            instances = instanceManager.loadInstances()
+                .filter { it.loaderType == InstanceLoaderType.HORIZON }
+            selectedInstanceId = installed.id
+            delay(700L)
+            ui.activeInstallTask = null
+            ui.isProgressBarExpanded = false
+            return@LaunchedEffect
+        }
         val result = instanceManager.installInstance(
             taskId = task.id,
             instanceName = task.instanceName,
