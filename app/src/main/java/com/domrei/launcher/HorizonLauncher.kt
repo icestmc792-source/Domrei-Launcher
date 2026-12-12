@@ -60,6 +60,17 @@ internal object HorizonLauncher {
         val gameDir = instanceManager.gameDirFor(instance.id)
         listOf(home, resources, logs, gameDir).forEach { it.mkdirs() }
 
+        // The launcher's Display settings are Horizon's too: its resolution scale and VSync in
+        // the client's own files, so the next start uses what the launcher shows. The client also
+        // reads options.txt: keep its Max FPS uncapped and enableVsync in step with the launcher.
+        runCatching {
+            com.domrei.gameengine.MinecraftPerformanceOptimizer.applyOptimalMinecraftOptions(
+                gameDir,
+                DisplayPreferences(context).loadSurfaceVsync(),
+            )
+        }.onFailure { HorizonLog.note("could not write Horizon options: ${it.message}") }
+        HorizonGraphics.applyLauncherSettings(context, gameDir)
+
         // Horizon logs beside the Java engine's: `latest.log` for the native client's output and
         // a `session-…-<instance>.log` the log thread mirrors it into. Starting with the details
         // means the launcher's lines are not copied twice.

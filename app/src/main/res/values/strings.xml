@@ -261,6 +261,7 @@
     <!-- Horizon ships as a separate native Rust engine; its Android build does not exist yet. -->
     <string name="horizon_engine_unavailable">Horizon isn\'t available on Android yet. The native Horizon engine still needs an Android build before this instance can launch.</string>
     <string name="horizon_requires_android_8">Horizon needs Android 8.0 or newer on this device.</string>
+    <string name="horizon_graphics_next_launch">Graphics setting saved; Horizon applies it on the next start</string>
     <string name="horizon_preparing_title">Starting Horizon</string>
     <string name="horizon_preparing_subtitle">Loading textures, languages and world data…\nThe screen stays on.</string>
     <string name="horizon_preparing_close">Close</string>

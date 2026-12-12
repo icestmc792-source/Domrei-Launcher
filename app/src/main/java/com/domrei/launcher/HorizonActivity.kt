@@ -15,6 +15,7 @@ import android.os.Looper
 import android.system.Os
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -26,6 +27,7 @@ import com.domrei.launcher.hud.HorizonControlOverlay
 import com.domrei.gameengine.controls.GameControlsStore
 import java.io.File
 import java.io.RandomAccessFile
+import kotlin.math.roundToInt
 
 /**
  * Horizon's native client, started by [HorizonLauncher].
@@ -46,6 +48,8 @@ class HorizonActivity : NativeActivity() {
     private var sidebar: HorizonSidebarOverlay? = null
     private var controlsDialog: Dialog? = null
     private var imeHost: HorizonImeHost? = null
+    /** The instance's game folder: its graphics settings and options.txt live there. */
+    private var horizonGameDir: File? = null
     private val handler = Handler(Looper.getMainLooper())
     private var imeShown = false
     private val imePoll = object : Runnable {
@@ -97,6 +101,8 @@ class HorizonActivity : NativeActivity() {
             Os.setenv("RUST_MIN_STACK", (160L * 1024 * 1024).toString(), true)
         }
         HorizonLog.attach(intent?.getStringExtra(EXTRA_LOG_FILE)?.let(::File))
+        horizonGameDir = intent?.getBundleExtra(EXTRA_ENV)
+            ?.getString("HORIZON_GAME_DIR")?.let(::File)
         logFile = HorizonLog.file
         // The loader's failure message is otherwise only in logcat, which is unavailable on a
         // sideloaded device: record it where the launcher's log tools can pick it up.
@@ -115,7 +121,14 @@ class HorizonActivity : NativeActivity() {
         // Edge-to-edge into the camera cutout, with the status and navigation bars hidden, exactly
         // as the Java game and the launcher do. Without it the black native window stops below the
         // nav bar and a punch-hole leaves a black corner.
-        configureFullScreenWithCutout()
+        // The launcher's Display settings apply here as well: the notch switch decides whether
+        // the game window may extend into the cutout, and sustained performance caps the SoC the
+        // same way the Java engine asks for it.
+        val displayPreferences = DisplayPreferences(this)
+        configureFullScreenWithCutout(ignoreNotch = displayPreferences.loadIgnoreNotch())
+        runCatching {
+            window.setSustainedPerformanceMode(displayPreferences.loadSustainedPerformanceMode())
+        }
         // Never pan or resize the game window for the IME: the client owns its surface and would
         // reconfigure the swapchain. The keyboard simply appears over the picture.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
@@ -169,7 +182,8 @@ class HorizonActivity : NativeActivity() {
         handler.removeCallbacks(imePoll)
         handler.postDelayed(imePoll, 500L)
         imeHost = HorizonImeHost(this, ring)
-        val overlayPrefs = getSharedPreferences(PREFS_HORIZON_OVERLAY, MODE_PRIVATE)
+        val overlayPrefs = HorizonGraphics.overlayPreferences(this)
+        val gameDir = horizonGameDir
         val hidden = overlayPrefs.getBoolean(KEY_CONTROLS_HIDDEN, false)
         val accent = getSharedPreferences(PREFS_APPEARANCE, MODE_PRIVATE)
             .getInt(KEY_ACCENT_ARGB, DEFAULT_ACCENT_ARGB)
@@ -226,17 +240,22 @@ class HorizonActivity : NativeActivity() {
             accentColor = accent,
             initialEdge = GameSidebarEdge.entries.firstOrNull { it.name == savedEdge } ?: GameSidebarEdge.LEFT,
             initialEdgeFraction = overlayPrefs.getFloat(KEY_SIDEBAR_FRACTION, 0.5f),
-            // The native client sizes its own surface, so the Display sliders are inert here.
-            initialResolutionScale = 100,
-            initialFpsEnabled = overlayPrefs.getBoolean(KEY_FPS_DISPLAY_ENABLED, false),
+            // The launcher's Display resolution, and the FPS overlay the client draws from its
+            // own graphics settings; both are written back for the next start on change.
+            initialResolutionScale = DisplayPreferences(this).loadResolutionScale(),
+            initialFpsEnabled = overlayPrefs.getBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, false),
             initialControlsHidden = hidden,
             initialMouseMode = mouseMode,
             initialCursorSpeed = cursorSpeed,
             initialControlLayouts = index.layouts,
             initialSelectedControlLayoutId = index.selectedLayoutId,
-            resolveResolutionPreview = { _ ->
-                (root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) to
-                    (root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels)
+            resolveResolutionPreview = { scale ->
+                // Horizon renders at its graphics resolution scale, from 50% up; below that the
+                // client clamps, so show what it will really use.
+                val factor = scale.coerceIn(50, 100) / 100f
+                val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                val height = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+                (width * factor).roundToInt() to (height * factor).roundToInt()
             },
             onEdgeCommitted = { edge, fraction ->
                 overlayPrefs.edit()
@@ -244,9 +263,17 @@ class HorizonActivity : NativeActivity() {
                     .putFloat(KEY_SIDEBAR_FRACTION, fraction)
                     .apply()
             },
-            onResolutionScaleCommitted = {},
+            onResolutionScaleCommitted = { scale ->
+                DisplayPreferences(this).saveResolutionScale(scale)
+                gameDir?.let { HorizonGraphics.setResolutionScale(it, scale) }
+                notifyGraphicsSaved()
+            },
             onFpsDisplayChanged = { enabled ->
-                overlayPrefs.edit().putBoolean(KEY_FPS_DISPLAY_ENABLED, enabled).apply()
+                overlayPrefs.edit()
+                    .putBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, enabled)
+                    .apply()
+                gameDir?.let { HorizonGraphics.setFpsDisplay(it, enabled) }
+                notifyGraphicsSaved()
             },
             onControlsHiddenChanged = { controlsHidden ->
                 overlay.setControlsHidden(controlsHidden)
@@ -353,7 +380,19 @@ class HorizonActivity : NativeActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    /**
+     * The client reads `horizon-graphics.txt` when it starts, so a change made from the sidebar
+     * is saved now and used by the next launch. Say so instead of leaving the control looking
+     * inert.
+     */
+    private fun notifyGraphicsSaved() {
+        Toast.makeText(this, R.string.horizon_graphics_next_launch, Toast.LENGTH_SHORT).show()
+    }
+
     override fun onDestroy() {
+        // The client's own graphics screen may have changed resolution scale or the FPS overlay:
+        // take those back into the launcher's stores before the process goes.
+        horizonGameDir?.let { HorizonGraphics.syncToLauncher(this, it) }
         HorizonLog.note("activity destroyed (finishing=$isFinishing)")
         HorizonLog.note("engine log tail: ${engineLogTail().take(1200)}")
         handler.removeCallbacks(imePoll)
@@ -488,18 +527,15 @@ class HorizonActivity : NativeActivity() {
         /** The `latest.log` path the launcher's log session created for this launch. */
         const val EXTRA_LOG_FILE = "com.domrei.launcher.HORIZON_LOG_FILE"
 
-        // The same preferences the Java engine's GameActivity reads, so a controls-hidden toggle
-        // and the accent color carry over to Horizon without a second settings screen.
-        // Separate from the Java engine's "domrei_game_overlay_prefs": hiding the HUD there must
-        // not leave Horizon without on-screen controls, and vice versa.
-        private const val PREFS_HORIZON_OVERLAY = "domrei_horizon_overlay_prefs"
+        // Horizon's own sidebar preferences, separate from the Java engine's: hiding the HUD
+        // there must not leave Horizon without on-screen controls, and vice versa. The accent
+        // color is shared. The controls layout store is shared too.
         private const val PREFS_APPEARANCE = "domrei_appearance"
         private const val KEY_ACCENT_ARGB = "accent_color_argb"
         private const val KEY_CONTROLS_HIDDEN = "controls_hidden"
         private const val KEY_MOUSE_MODE = "mouse_mode"
         private const val KEY_CURSOR_SPEED = "cursor_speed"
         private const val DEFAULT_CURSOR_SPEED = 100
-        private const val KEY_FPS_DISPLAY_ENABLED = "fps_display_enabled"
         private const val KEY_SIDEBAR_EDGE = "sidebar_edge"
         private const val KEY_SIDEBAR_FRACTION = "sidebar_fraction"
         private const val DEFAULT_ACCENT_ARGB = 0xFF7CC4FF.toInt()
