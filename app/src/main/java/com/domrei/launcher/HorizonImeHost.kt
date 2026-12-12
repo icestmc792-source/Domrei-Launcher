@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.SystemClock
 import android.text.InputType
+import android.view.inputmethod.BaseInputConnection
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -122,8 +123,10 @@ internal class HorizonImeHost(
  * turn an `InputConnection` into ring events, since the native surface has no editor of its own.
  *
  * The native side treats Enter and Backspace as keys, so this is a single-line "action" editor:
- * Enter arrives as an editor action (not a newline character, which the game would filter out),
- * and the buffer is kept in sync with the IME so it knows there is text to delete.
+ * Enter arrives as an editor action (not a newline character, which the game would filter out).
+ * The editor keeps the whole field (composing text included) exactly as the keyboard sees it;
+ * every edit is reported to the game as a diff, so a Backspace reaches the field once whatever
+ * callbacks the keyboard used.
  */
 private class ImeEditText(context: Context, private val ring: HorizonInputRing) : EditText(context) {
     init {
@@ -139,11 +142,18 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
             EditorInfo.IME_FLAG_NO_FULLSCREEN
     }
 
-    /** Starts a new field: the old text must not decide whether the keyboard can delete. */
+    /** Starts a new field: the game's field is empty, so the mirror is too. */
     fun resetBuffer() {
-        setText("")
+        muted = true
+        try {
+            setText("")
+        } finally {
+            muted = false
+        }
+        forwarded = ""
         loggedText = false
         loggedEnter = false
+        lastDeleteSource = ""
         lastDeleteUptime = 0L
     }
 
@@ -151,10 +161,17 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
     private var loggedEnter = false
 
     /**
-     * When the last backspace went to the game. One on-screen key press reaches an editor as
-     * both `sendKeyEvent(KEYCODE_DEL)` and `deleteSurroundingText(1, 0)` on some keyboards;
-     * forwarding both deletes two characters. A held key repeats far slower than this window.
+     * The game's field as this editor has reported it. Every IME edit is applied to the editor
+     * first and then diffed from this text, so one edit reaches the game exactly once whatever
+     * callback (or pair of callbacks) the keyboard used to make it.
      */
+    private var forwarded = ""
+
+    /** The game's own text going into the editor (a reset) must not be reported back. */
+    private var muted = false
+
+    /** The last delete callback, to spot the second one a single key press can send. */
+    private var lastDeleteSource = ""
     private var lastDeleteUptime = 0L
 
     private fun noteText(value: String) {
@@ -163,29 +180,68 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
         HorizonLog.note("soft keyboard: committed text \"${value.take(24)}\"")
     }
 
-    private fun noteDelete(source: String, sent: Boolean) {
-        HorizonLog.note(
-            "soft keyboard: backspace from $source (${if (sent) "sent" else "duplicate ignored"})",
-        )
-    }
-
-    /** Forwards one logical backspace, dropping a second callback for the same key press. */
-    private fun forwardDeletes(source: String, count: Int) {
-        if (count <= 0) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastDeleteUptime < DELETE_DUPLICATE_MILLIS) {
-            noteDelete(source, sent = false)
-            return
-        }
-        lastDeleteUptime = now
-        noteDelete(source, sent = true)
-        repeat(count) { ring.backspace() }
-    }
-
     private fun noteEnter() {
         if (loggedEnter) return
         loggedEnter = true
         HorizonLog.note("soft keyboard: enter")
+    }
+
+    /**
+     * Whether a delete callback is a new key press. Some IMEs send the same backspace through
+     * two callbacks (`deleteSurroundingText` and `sendKeyEvent`), and Sogou sends one more when
+     * the editor empties; honouring both deletes two characters. Repeats of one callback (a held
+     * key) are much further apart than the two halves of one press.
+     */
+    private fun acceptsDelete(source: String): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val gap = now - lastDeleteUptime
+        val duplicate = if (source == lastDeleteSource) {
+            gap < SAME_SOURCE_MILLIS
+        } else {
+            gap < CROSS_SOURCE_MILLIS
+        }
+        if (duplicate) {
+            HorizonLog.note("soft keyboard: duplicate backspace from $source ignored")
+            return false
+        }
+        lastDeleteSource = source
+        lastDeleteUptime = now
+        return true
+    }
+
+    /**
+     * Reports the editor's text to the game as a diff from [forwarded]: characters removed from
+     * the common prefix become backspaces, the rest becomes text. Text still being composed is
+     * not part of the field yet and waits for the IME to commit it. This is the only place the
+     * game's field is written.
+     */
+    private fun reportEdit() {
+        if (muted) return
+        val current = text.toString()
+        val old = forwarded
+        var prefix = 0
+        val shorter = minOf(old.length, current.length)
+        while (prefix < shorter && old[prefix] == current[prefix]) prefix++
+        // A trailing composition is not committed; leave it in the editor, not the game.
+        var end = current.length
+        val composingStart = BaseInputConnection.getComposingSpanStart(text)
+        val composingEnd = BaseInputConnection.getComposingSpanEnd(text)
+        if (composingStart >= 0 && composingEnd > composingStart &&
+            composingEnd == current.length
+        ) {
+            end = composingStart
+        }
+        if (prefix > end) prefix = end
+        val removed = old.length - prefix
+        val added = current.substring(prefix, end)
+        if (removed == 0 && added.isEmpty()) return
+        repeat(removed) { ring.backspace() }
+        if (added.isNotEmpty()) {
+            noteText(added)
+            ring.text(added)
+        }
+        HorizonLog.note("soft keyboard edit: -$removed +${added.take(24)}")
+        forwarded = current.substring(0, end)
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -197,34 +253,53 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
         return object : InputConnectionWrapper(base, true) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 val value = text?.toString().orEmpty()
-                if (value.isNotEmpty()) {
-                    noteText(value)
-                    // A newline is Enter, which the game reads as a key, not as text.
+                // A keyboard that commits a line break instead of using the action key: the
+                // game reads Enter as a key, so send the parts around it as text and Enter.
+                if (value.contains('\n')) {
                     val parts = value.split('\n')
                     parts.forEachIndexed { index, part ->
-                        if (part.isNotEmpty()) ring.text(part)
+                        if (part.isNotEmpty()) {
+                            super.commitText(part, 1)
+                            reportEdit()
+                        }
                         if (index < parts.lastIndex) {
                             noteEnter()
                             ring.enter()
                         }
                     }
+                    return true
                 }
-                // Keep the editor's own text in sync: the IME decides whether Backspace sends a
-                // delete from what the editor reports before the cursor.
-                return super.commitText(text, newCursorPosition)
+                val ok = super.commitText(text, newCursorPosition)
+                reportEdit()
+                return ok
             }
 
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                // The editor's buffer mirrors only what the game has received. Composing text is
-                // not sent (the native screen has no preedit), so it must not enter the buffer:
-                // otherwise the IME would offer a Backspace for text the game never got, and that
-                // Backspace would delete the wrong character. The final commit carries the word.
-                return true
+                // Keep the editor's text and composing span exactly as the IME sees them. The
+                // old code dropped composition, so the IME's idea of the text diverged from
+                // ours and one Backspace could ask for two characters. reportEdit withholds a
+                // trailing composition until commit.
+                return super.setComposingText(text, newCursorPosition)
+            }
+
+            override fun setComposingRegion(start: Int, end: Int): Boolean =
+                super.setComposingRegion(start, end)
+
+            override fun finishComposingText(): Boolean {
+                val ok = super.finishComposingText()
+                reportEdit()
+                return ok
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                forwardDeletes("deleteSurroundingText", beforeLength.coerceAtLeast(0))
-                return super.deleteSurroundingText(beforeLength, afterLength)
+                if (beforeLength > 0 && !acceptsDelete("deleteSurroundingText")) return true
+                HorizonLog.note(
+                    "soft keyboard: deleteSurroundingText($beforeLength,$afterLength) " +
+                        "len=${text.length}",
+                )
+                val ok = super.deleteSurroundingText(beforeLength, afterLength)
+                reportEdit()
+                return ok
             }
 
             // Gboard and other modern keyboards delete in Unicode code points; the plain
@@ -233,34 +308,45 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
                 beforeLength: Int,
                 afterLength: Int,
             ): Boolean {
-                forwardDeletes("deleteSurroundingTextInCodePoints", beforeLength.coerceAtLeast(0))
-                return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+                if (beforeLength > 0 && !acceptsDelete("deleteSurroundingTextInCodePoints")) {
+                    return true
+                }
+                HorizonLog.note(
+                    "soft keyboard: deleteSurroundingTextInCodePoints($beforeLength,$afterLength) " +
+                        "len=${text.length}",
+                )
+                val ok = super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+                reportEdit()
+                return ok
             }
 
             override fun sendKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_UP) return true
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DEL -> {
-                        forwardDeletes("key", 1)
-                        return super.sendKeyEvent(event)
+                        if (!acceptsDelete("key")) return true
+                        HorizonLog.note(
+                            "soft keyboard: KEYCODE_DEL repeat=${event.repeatCount} " +
+                                "len=${text.length}",
+                        )
+                        val ok = super.sendKeyEvent(event)
+                        reportEdit()
+                        return ok
                     }
                     KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                         noteEnter()
                         ring.enter()
                         return true
                     }
-                    // A keyboard that sends characters as key events: they are text, never game
-                    // keys, so the soft keyboard can type but cannot make the player walk.
+                    // A keyboard that sends characters as key events: they edit the editor, and
+                    // reportEdit forwards the difference. Modifiers and arrows have no text and
+                    // stay out of the game, so the soft keyboard can type but never move the
+                    // player or the game's selection.
                     else -> {
-                        val code = event.unicodeChar
-                        if (code != 0) {
-                            val text = String(Character.toChars(code))
-                            noteText(text)
-                            ring.text(text)
-                            return super.sendKeyEvent(event)
-                        }
-                        // Modifiers, arrows, function keys: consumed, never forwarded.
-                        return true
+                        if (event.unicodeChar == 0) return true
+                        val ok = super.sendKeyEvent(event)
+                        reportEdit()
+                        return ok
                     }
                 }
             }
@@ -274,7 +360,9 @@ private class ImeEditText(context: Context, private val ring: HorizonInputRing) 
     }
 
     private companion object {
-        /** Two callbacks for one backspace arrive together; a held key repeats every ~50 ms. */
-        const val DELETE_DUPLICATE_MILLIS = 25L
+        /** The same callback twice for one press (both arrive in the same frame). */
+        const val SAME_SOURCE_MILLIS = 30L
+        /** Two different callbacks for one press can straddle the whole tap (down and up). */
+        const val CROSS_SOURCE_MILLIS = 250L
     }
 }
