@@ -5,8 +5,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.system.Os
-import android.view.WindowManager
 import com.domrei.gameengine.log.EngineLogManager
+import android.view.WindowManager
 import kotlin.math.roundToInt
 import com.domrei.launcher.minecraft.MinecraftInstanceManager
 import java.io.File
@@ -41,7 +41,6 @@ internal object HorizonLauncher {
         context: Context,
         instance: LauncherInstance,
         instanceManager: MinecraftInstanceManager,
-        logManager: EngineLogManager,
         javaHome: String? = null,
         account: LauncherAccount? = null,
     ) {
@@ -67,18 +66,16 @@ internal object HorizonLauncher {
         // the client's own files, so the next start uses what the launcher shows. The client also
         // reads options.txt: keep its Max FPS uncapped and enableVsync in step with the launcher.
         runCatching {
-            com.domrei.gameengine.MinecraftPerformanceOptimizer.applyOptimalMinecraftOptions(
+            applyOptimalOptions(
                 gameDir,
                 DisplayPreferences(context, DisplayScope.HORIZON).loadSurfaceVsync(),
             )
         }.onFailure { HorizonLog.note("could not write Horizon options: ${it.message}") }
         HorizonGraphics.applyLauncherSettings(context, gameDir)
 
-        // Horizon logs beside the Java engine's: `latest.log` for the native client's output and
-        // a `session-…-<instance>.log` the log thread mirrors it into. Starting with the details
-        // means the launcher's lines are not copied twice.
+        // Horizon logs in its private home: `latest.log` for the native client's output.
         val logFile = HorizonLog.start(
-            logManager = logManager,
+            logManager = EngineLogManager(context.applicationContext),
             instanceName = instance.name,
             details = listOf(
                 "[Horizon] Minecraft ${instance.mcVersion}",
@@ -212,6 +209,40 @@ internal object HorizonLauncher {
                 "could not put crash reports in ${target.absolutePath}: ${it.message}",
             )
         }
+    }
+
+    /** Fills in missing options.txt values the way the old Java optimizer did. */
+    private fun applyOptimalOptions(gameDir: File, vsync: Boolean) {
+        if (!gameDir.exists()) gameDir.mkdirs()
+        val optionsFile = File(gameDir, "options.txt")
+        val existingLines = if (optionsFile.isFile) {
+            runCatching { optionsFile.readLines() }.getOrElse { emptyList() }
+        } else { emptyList() }
+        val orderedMap = linkedMapOf<String, String>()
+        val passthroughComments = mutableListOf<String>()
+        for (line in existingLines) {
+            val sep = line.indexOf(':')
+            if (sep > 0) orderedMap[line.substring(0, sep)] = line.substring(sep + 1)
+            else if (line.isNotBlank()) passthroughComments += line
+        }
+        val defaults = mapOf(
+            "maxFps" to "260",
+            "entityShadows" to "false",
+            "particles" to "1",
+            "mipmapLevels" to "2",
+            "renderClouds" to "\"fast\"",
+            "renderDistance" to "8",
+            "simulationDistance" to "6",
+            "biomeBlendRadius" to "1",
+            "entityDistanceScaling" to "0.75",
+        )
+        var changed = !optionsFile.isFile
+        for ((key, value) in defaults) if (!orderedMap.containsKey(key)) { orderedMap[key] = value; changed = true }
+        val desired = vsync.toString()
+        if (orderedMap["enableVsync"] != desired) { orderedMap["enableVsync"] = desired; changed = true }
+        if (!changed) return
+        val lines = buildList { addAll(passthroughComments); orderedMap.forEach { (k, v) -> add("$k:$v") } }
+        runCatching { optionsFile.writeText(lines.joinToString("\n", postfix = "\n")) }
     }
 
     /**

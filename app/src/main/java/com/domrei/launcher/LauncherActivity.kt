@@ -80,18 +80,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import com.domrei.gameengine.DomreiGameEngine
-import com.domrei.gameengine.GameEngineState
 import com.domrei.gameengine.HyperOsDisplayOptimizer
-import com.domrei.gameengine.renderer.RendererConfigSpec
-import com.domrei.gameengine.renderer.RendererConfigState
-import com.domrei.gameengine.renderer.RendererDescriptor
-import com.domrei.gameengine.renderer.RendererType
-import com.domrei.gameengine.renderer.VulkanDriverDescriptor
-import com.domrei.gameengine.renderer.VulkanDriverManager
-import com.domrei.gameengine.runtime.InstalledJavaRuntime
-import com.domrei.gameengine.runtime.JavaRuntimeVersion
-import com.domrei.gameengine.runtime.RuntimeAbi
 import com.domrei.launcher.minecraft.InstallProgressSnapshot
 import com.domrei.launcher.minecraft.MinecraftInstanceManager
 import com.domrei.launcher.ui.theme.DomreiLauncherTheme
@@ -128,7 +117,6 @@ class LauncherActivity : ComponentActivity() {
         // Pre-warm SharedPreferences XML files off the main thread in parallel with Compose startup.
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
-                getSharedPreferences("domrei_java_preferences", MODE_PRIVATE)
                 getSharedPreferences("domrei_accounts", MODE_PRIVATE)
                 getSharedPreferences("domrei_appearance", MODE_PRIVATE)
                 getSharedPreferences("domrei_display_preferences", MODE_PRIVATE)
@@ -221,100 +209,8 @@ fun LauncherScreen(
     val ui = remember { LauncherUiTaskState() }
     val hostLifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
     val instanceManager = remember(context) { MinecraftInstanceManager(context) }
-    val gameEngine = remember(context) { DomreiGameEngine(context) }
-    val engineStatus by gameEngine.status.collectAsState()
-    var availableRenderers by remember(gameEngine) {
-        mutableStateOf(
-            RendererType.builtInRenderers.map { RendererDescriptor.fromBuiltIn(it) },
-        )
-    }
-    var selectedRendererDescriptor by remember {
-        mutableStateOf(RendererDescriptor.fromBuiltIn(RendererType.GL4ES))
-    }
-    var rendererConfigSpec by remember { mutableStateOf(RendererConfigSpec()) }
-    var rendererConfigState by remember { mutableStateOf(RendererConfigState()) }
-    val selectedRenderer = selectedRendererDescriptor.effectiveType
-    var isImportingRendererPlugin by remember { mutableStateOf(false) }
-    var rendererPluginImportError by remember { mutableStateOf<String?>(null) }
-    var availableVulkanDrivers by remember(gameEngine) {
-        mutableStateOf(listOf(VulkanDriverDescriptor.defaultOption()))
-    }
-    var selectedVulkanDriverDescriptor by remember {
-        mutableStateOf(VulkanDriverDescriptor.defaultOption())
-    }
-    var isImportingVulkanDriver by remember { mutableStateOf(false) }
-    var vulkanDriverImportError by remember { mutableStateOf<String?>(null) }
-    val refreshVulkanDriversAndSelection: () -> Unit = {
-        if (!isInPreview) {
-            coroutineScope.launch {
-                val (list, selected) = withContext(Dispatchers.IO) {
-                    val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
-                    all to sel
-                }
-                availableVulkanDrivers = list
-                selectedVulkanDriverDescriptor = selected
-            }
-        }
-    }
-    val refreshRenderersAndSelection: () -> Unit = {
-        if (!isInPreview) {
-            coroutineScope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    val all = gameEngine.rendererManager.getAvailableRenderers(forcePluginScan = true)
-                    val sel = gameEngine.rendererManager.getSelectedRendererDescriptor()
-                    val cfgSpec = gameEngine.rendererManager.getRendererConfigSpec(sel)
-                    val cfgState = gameEngine.rendererManager.getRendererConfigState(sel)
-                    LoadedRendererState(all, sel, cfgSpec, cfgState)
-                }
-                availableRenderers = loaded.availableRenderers
-                selectedRendererDescriptor = loaded.selectedRenderer
-                rendererConfigSpec = loaded.configSpec
-                rendererConfigState = loaded.configState
-            }
-        }
-    }
     val refreshControlsLayoutSelectionRef = remember { arrayOf<(() -> Unit)?>(null) }
     val refreshDisplayResolutionRef = remember { arrayOf<(() -> Unit)?>(null) }
-    DisposableEffect(hostLifecycleOwner) {
-        val owner = hostLifecycleOwner ?: return@DisposableEffect onDispose {}
-        var hasPausedOnce = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                hasPausedOnce = true
-            } else if (event == Lifecycle.Event.ON_RESUME) {
-                if (ui.gameActivityStartedForTransition) {
-                    ui.gameActivityStartedForTransition = false
-                    coroutineScope.launch {
-                        ui.playLaunchExpand.animateTo(
-                            targetValue = 0f,
-                            animationSpec = PlayCollapseSpring,
-                        )
-                        ui.isPlayTransitionActive = false
-                        ui.transitionSourcePosInRoot = null
-                        ui.transitionSourceSizePx = null
-                        ui.transitionLabelTitle = ""
-                        ui.launchingInstanceName = ""
-                        if (hasPausedOnce) {
-                            refreshRenderersAndSelection()
-                            refreshVulkanDriversAndSelection()
-                            refreshControlsLayoutSelectionRef[0]?.invoke()
-                            refreshDisplayResolutionRef[0]?.invoke()
-                        }
-                    }
-                } else if (hasPausedOnce) {
-                    refreshRenderersAndSelection()
-                    refreshVulkanDriversAndSelection()
-                    refreshControlsLayoutSelectionRef[0]?.invoke()
-                    refreshDisplayResolutionRef[0]?.invoke()
-                }
-            }
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose {
-            owner.lifecycle.removeObserver(observer)
-        }
-    }
     val displayPrefs = remember(context) { DisplayPreferences(context) }
     val displayPrefsState = remember(displayPrefs) { LauncherDisplayPrefsHolder() }
     val horizonDisplayPrefs = remember(context) {
@@ -353,6 +249,35 @@ fun LauncherScreen(
             horizonDisplayPrefsState.applySnapshot(horizonSnapshot)
         }
     }
+    val displayState = remember(
+        horizonDisplayPrefsState.resolutionScale,
+        horizonDisplayPrefsState.ignoreNotch,
+        horizonDisplayPrefsState.surfaceVsync,
+        horizonDisplayPrefsState.sustainedPerformanceMode,
+    ) {
+        DisplayRendererSettingsState(
+            resolutionScale = horizonDisplayPrefsState.resolutionScale,
+            onResolutionScaleChange = { newScale ->
+                horizonDisplayPrefs.saveResolutionScale(newScale)
+                horizonDisplayPrefsState.resolutionScale = newScale
+            },
+            ignoreNotch = horizonDisplayPrefsState.ignoreNotch,
+            onIgnoreNotchChange = { enabled ->
+                horizonDisplayPrefs.saveIgnoreNotch(enabled)
+                horizonDisplayPrefsState.ignoreNotch = enabled
+            },
+            surfaceVsync = horizonDisplayPrefsState.surfaceVsync,
+            onSurfaceVsyncChange = { enabled ->
+                horizonDisplayPrefs.saveSurfaceVsync(enabled)
+                horizonDisplayPrefsState.surfaceVsync = enabled
+            },
+            sustainedPerformanceMode = horizonDisplayPrefsState.sustainedPerformanceMode,
+            onSustainedPerformanceModeChange = { enabled ->
+                horizonDisplayPrefs.saveSustainedPerformanceMode(enabled)
+                horizonDisplayPrefsState.sustainedPerformanceMode = enabled
+            },
+        )
+    }
     refreshDisplayResolutionRef[0] = {
         coroutineScope.launch {
             val javaScale = withContext(Dispatchers.IO) { displayPrefs.loadResolutionScale() }
@@ -366,50 +291,9 @@ fun LauncherScreen(
             }
         }
     }
-    val deviceAbi = remember(isInPreview) {
-        if (isInPreview) RuntimeAbi.ARM64 else RuntimeAbi.detectDeviceAbi()
+    val initialInstances = remember {
+        instanceManager.loadInstances().filter { it.loaderType == InstanceLoaderType.HORIZON }
     }
-    val javaPrefs = remember(context) { JavaPreferences(context) }
-    var autoSelectRuntime by remember {
-        mutableStateOf(
-            if (isInPreview) JavaPreferences.DEFAULT_AUTO_SELECT_RUNTIME else javaPrefs.loadAutoSelectRuntime(),
-        )
-    }
-    var selectedJavaRuntime by remember {
-        mutableStateOf(
-            if (isInPreview) JavaPreferences.DEFAULT_RUNTIME else javaPrefs.loadSelectedRuntime(),
-        )
-    }
-    var memoryBounds by remember(isInPreview, deviceAbi) {
-        mutableStateOf(
-            JavaPreferences.computeMemoryBounds(
-                totalDeviceRamMb = if (isInPreview) 8192 else JavaPreferences.FALLBACK_DEVICE_RAM_MB,
-                is64Bit = JavaPreferences.is64BitAbi(deviceAbi),
-            ),
-        )
-    }
-    var hasUserEditedMemory by remember { mutableStateOf(false) }
-    var hasUserSelectedRenderer by remember { mutableStateOf(false) }
-    var hasUserSelectedVulkan by remember { mutableStateOf(false) }
-    var allocatedMemoryMb by remember {
-        mutableIntStateOf(memoryBounds.recommendedMemoryMb)
-    }
-    var customJvmArgs by remember {
-        mutableStateOf(
-            if (isInPreview) "" else javaPrefs.loadCustomJvmArgs(),
-        )
-    }
-    var installedRuntimes by remember {
-        mutableStateOf<Map<JavaRuntimeVersion, InstalledJavaRuntime?>>(emptyMap())
-    }
-    var downloadingRuntime by remember { mutableStateOf<JavaRuntimeVersion?>(null) }
-    var runtimeDownloadProgress by remember { mutableStateOf<Float?>(null) }
-    var runtimeDownloadStage by remember { mutableStateOf<String?>(null) }
-    var runtimeErrorByVersion by remember { mutableStateOf<Map<JavaRuntimeVersion, String>>(emptyMap()) }
-    var runtimeDownloadJob by remember { mutableStateOf<Job?>(null) }
-    var isImportingRuntime by remember { mutableStateOf(false) }
-    var runtimeImportError by remember { mutableStateOf<String?>(null) }
-    val initialInstances = remember { instanceManager.loadInstances() }
     var instances by remember { mutableStateOf(initialInstances) }
     val initialSelectedInstanceId = remember {
         instanceManager.loadSelectedInstanceId()
@@ -438,209 +322,8 @@ fun LauncherScreen(
         }
     }
 
-    val refreshInstalledRuntimes: suspend () -> Unit = {
-        if (!isInPreview) {
-            installedRuntimes = withContext(Dispatchers.IO) {
-                gameEngine.jdkManager.listInstalledRuntimes(deviceAbi)
-            }
-        }
-    }
-    // Hydrate all IPC/disk-heavy engine state concurrently on Dispatchers.IO without blocking Frame 1.
-    LaunchedEffect(isInPreview, deviceAbi) {
-        if (!isInPreview) {
-            val loaded = withContext(Dispatchers.IO) {
-                val runtimesJob = async { gameEngine.jdkManager.listInstalledRuntimes(deviceAbi) }
-                val renderersJob = async {
-                    val all = gameEngine.rendererManager.getAvailableRenderers()
-                    val sel = gameEngine.rendererManager.getSelectedRendererDescriptor()
-                    val spec = gameEngine.rendererManager.getRendererConfigSpec(sel)
-                    val state = gameEngine.rendererManager.getRendererConfigState(sel)
-                    LoadedRendererState(all, sel, spec, state)
-                }
-                val vulkanJob = async {
-                    val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                    val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
-                    all to sel
-                }
-                val memoryJob = async {
-                    val bounds = javaPrefs.loadMemoryBounds(deviceAbi)
-                    val alloc = javaPrefs.loadMemoryAllocationMb(bounds)
-                    bounds to alloc
-                }
-                Triple(
-                    runtimesJob.await() to renderersJob.await(),
-                    vulkanJob.await(),
-                    memoryJob.await(),
-                )
-            }
-            installedRuntimes = loaded.first.first
-            val (renderers, selRenderer, cfgSpec, cfgState) = loaded.first.second
-            availableRenderers = renderers
-            if (!hasUserSelectedRenderer) {
-                selectedRendererDescriptor = selRenderer
-                rendererConfigSpec = cfgSpec
-                rendererConfigState = cfgState
-            }
-            availableVulkanDrivers = loaded.second.first
-            if (!hasUserSelectedVulkan) {
-                selectedVulkanDriverDescriptor = loaded.second.second
-            }
-            memoryBounds = loaded.third.first
-            if (!hasUserEditedMemory) {
-                allocatedMemoryMb = loaded.third.second
-            }
-        }
-    }
-    LaunchedEffect(engineStatus.state) {
-        if (engineStatus.state == GameEngineState.PREPARING_RENDERER ||
-            engineStatus.state == GameEngineState.RUNNING ||
-            engineStatus.state == GameEngineState.EXITED
-        ) {
-            refreshInstalledRuntimes()
-        }
-    }
-
-
-
-    val installOrReinstallRuntime: (JavaRuntimeVersion, Boolean) -> Unit = { runtime, forceReinstall ->
-        if (downloadingRuntime == null && !isImportingRuntime) {
-            runtimeDownloadJob?.cancel()
-            runtimeImportError = null
-            runtimeErrorByVersion = runtimeErrorByVersion - runtime
-            val initialStage = context.getString(R.string.runtime_downloading_format, runtime.displayName)
-            downloadingRuntime = runtime
-            runtimeDownloadProgress = 0f
-            runtimeDownloadStage = initialStage
-            ui.activeRuntimeTask = InstanceInstallTask(
-                id = "runtime_${runtime.dirName}_${System.currentTimeMillis()}",
-                instanceName = runtime.displayName,
-                loaderType = InstanceLoaderType.VANILLA,
-                mcVersion = runtime.supportedMinecraftRange,
-                loaderVersion = null,
-                isInstanceInstall = false,
-                customStatusTitle = context.getString(R.string.launch_title_downloading_format, runtime.displayName),
-                customIconRes = R.drawable.ic_java_tweak,
-                customIconTint = true,
-                errorTitleFormatRes = R.string.install_failed_format,
-            )
-            ui.runtimeSnapshot = buildRuntimeDownloadSnapshot(
-                context = context,
-                runtime = runtime,
-                fraction = 0f,
-                stage = initialStage,
-            )
-            runtimeDownloadJob = coroutineScope.launch {
-                try {
-                    val result = gameEngine.jdkManager.ensureRuntimeInstalled(
-                        version = runtime,
-                        abi = deviceAbi,
-                        forceReinstall = forceReinstall,
-                    ) { progress ->
-                        runtimeDownloadProgress = progress.progressFraction
-                        runtimeDownloadStage = progress.stage
-                        ui.runtimeSnapshot = buildRuntimeDownloadSnapshot(
-                            context = context,
-                            runtime = runtime,
-                            fraction = progress.progressFraction,
-                            stage = progress.stage,
-                            downloadedMb = progress.downloadedMb,
-                            totalMb = progress.totalMb,
-                            speedMbPerSec = progress.speedMbPerSec,
-                        )
-                    }
-                    refreshInstalledRuntimes()
-                    result.onSuccess {
-                        delay(1000L)
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        val errMsg = err.message
-                            ?: context.getString(R.string.runtime_downloading_format, runtime.displayName)
-                        runtimeErrorByVersion = runtimeErrorByVersion + (runtime to errMsg)
-                        downloadingRuntime = null
-                        runtimeDownloadProgress = null
-                        runtimeDownloadStage = null
-                        ui.runtimeSnapshot = buildRuntimeDownloadSnapshot(
-                            context = context,
-                            runtime = runtime,
-                            fraction = ui.runtimeSnapshot?.progress ?: 0f,
-                            stage = errMsg,
-                            errorMessage = errMsg,
-                        )
-                        delay(2200L)
-                    }
-                } finally {
-                    downloadingRuntime = null
-                    runtimeDownloadProgress = null
-                    runtimeDownloadStage = null
-                    ui.activeRuntimeTask = null
-                    ui.runtimeSnapshot = null
-                    ui.isProgressBarExpanded = false
-                    runtimeDownloadJob = null
-                }
-            }
-        }
-    }
-    val cancelRuntimeDownload: () -> Unit = {
-        runtimeDownloadJob?.cancel()
-        runtimeDownloadJob = null
-        downloadingRuntime = null
-        runtimeDownloadProgress = null
-        runtimeDownloadStage = null
-        ui.activeRuntimeTask = null
-        ui.runtimeSnapshot = null
-        ui.isProgressBarExpanded = false
-    }
-    val deleteInstalledRuntime: (JavaRuntimeVersion) -> Unit = { runtime ->
-        coroutineScope.launch {
-            runtimeErrorByVersion = runtimeErrorByVersion - runtime
-            val removed = withContext(Dispatchers.IO) {
-                gameEngine.jdkManager.deleteRuntime(runtime)
-            }
-            if (!removed) {
-                runtimeErrorByVersion = runtimeErrorByVersion + (
-                    runtime to context.getString(R.string.runtime_delete_failed)
-                )
-            }
-            refreshInstalledRuntimes()
-        }
-    }
-
-    val isEnginePreparing = engineStatus.state == GameEngineState.PREPARING_RUNTIME ||
-        engineStatus.state == GameEngineState.PREPARING_RENDERER ||
-        engineStatus.state == GameEngineState.BUILDING_SPEC
-
-    val fallbackRuntimeLabel = engineStatus.activeRuntime?.displayName ?: "Internal"
-    val fallbackRendererLabel = engineStatus.activeRendererDisplayName
-        ?: engineStatus.activeRenderer?.displayName
-        ?: selectedRendererDescriptor.displayName
-    val fallbackInstanceLabel = engineStatus.activeInstanceName ?: fallbackRuntimeLabel
-    val fallbackEngineDisplay = if (isEnginePreparing) {
-        formatEngineStageDisplay(
-            context = context,
-            state = engineStatus.state,
-            runtimeLabel = fallbackRuntimeLabel,
-            rendererLabel = fallbackRendererLabel,
-            instanceName = fallbackInstanceLabel,
-            rawStage = engineStatus.stageMessage,
-        )
-    } else {
-        null
-    }
-
     val effectiveProgressTask: InstanceInstallTask? =
-        ui.activeInstallTask ?: ui.activeEngineTask ?: ui.activeRuntimeTask ?: ui.activeAuthTask ?: if (isEnginePreparing) {
-            InstanceInstallTask(
-                id = "engine_${engineStatus.state.name}",
-                instanceName = fallbackInstanceLabel,
-                loaderType = InstanceLoaderType.VANILLA,
-                mcVersion = fallbackEngineDisplay?.detail ?: engineStatus.stageMessage,
-                loaderVersion = null,
-                isInstanceInstall = false,
-                customStatusTitle = fallbackEngineDisplay?.title,
-            )
-        } else {
-            null
-        }
+        ui.activeInstallTask ?: ui.activeEngineTask ?: ui.activeAuthTask
 
     if (effectiveProgressTask != null) {
         ui.displayedInstallTask = effectiveProgressTask
@@ -648,29 +331,7 @@ fun LauncherScreen(
     val effectiveSnapshot: InstallProgressSnapshot? = when {
         ui.activeInstallTask != null -> ui.installSnapshot
         ui.activeEngineTask != null -> ui.engineSnapshot
-        ui.activeRuntimeTask != null -> ui.runtimeSnapshot
         ui.activeAuthTask != null -> ui.authSnapshot
-        isEnginePreparing -> {
-            val activeFallbackStage = when (engineStatus.state) {
-                GameEngineState.BUILDING_SPEC -> PreLaunchStage.BUILD_SPEC
-                GameEngineState.PREPARING_RENDERER -> PreLaunchStage.PREPARE_RENDERER
-                else -> PreLaunchStage.PREPARE_RUNTIME
-            }
-            buildPreLaunchSnapshot(
-                context = context,
-                includeAccountVerify = false,
-                accountLabel = "",
-                instanceFilesLabel = context.getString(R.string.launch_step_verify_files, fallbackInstanceLabel),
-                runtimeLabel = fallbackRuntimeLabel,
-                rendererLabel = fallbackRendererLabel,
-                activeStage = activeFallbackStage,
-                stageProgress = engineStatus.progress.coerceIn(0f, 1f),
-                overallProgress = engineStatus.progress.coerceIn(0f, 1f),
-                statusTitle = fallbackEngineDisplay?.title ?: fallbackInstanceLabel,
-                statusSubtitle = fallbackEngineDisplay?.detail,
-                currentDetail = fallbackEngineDisplay?.detail ?: engineStatus.stageMessage,
-            )
-        }
         else -> null
     }
 
@@ -849,154 +510,6 @@ fun LauncherScreen(
     }
     val launchMediaPicker: () -> Unit = {
         mediaPickerLauncher?.launch(arrayOf("image/*", "video/*"))
-    }
-
-    val importSelectedRuntime: (Uri?) -> Unit = { pickedUri ->
-        if (pickedUri != null && downloadingRuntime == null && !isImportingRuntime) {
-            coroutineScope.launch {
-                isImportingRuntime = true
-                runtimeImportError = null
-                javaPrefs.importRuntimeUri(
-                    sourceUri = pickedUri,
-                    jdkManager = gameEngine.jdkManager,
-                    abi = deviceAbi,
-                ).onSuccess { imported ->
-                    runtimeErrorByVersion = runtimeErrorByVersion - imported.version
-                    if (!autoSelectRuntime) {
-                        selectedJavaRuntime = imported.version
-                        javaPrefs.saveSelectedRuntime(imported.version)
-                    }
-                    refreshInstalledRuntimes()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.runtime_import_success_format, imported.version.displayName),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    runtimeImportError = err.message ?: context.getString(R.string.runtime_import_failed)
-                }
-                isImportingRuntime = false
-            }
-        }
-    }
-    val runtimePickerLauncher = if (!isInPreview) {
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri -> importSelectedRuntime(uri) }
-    } else {
-        null
-    }
-    val launchRuntimePicker: () -> Unit = {
-        runtimePickerLauncher?.launch(
-            arrayOf(
-                "application/x-xz",
-                "application/x-tar",
-                "application/gzip",
-                "application/x-gzip",
-                "application/zip",
-                "application/octet-stream",
-                "*/*",
-            ),
-        )
-    }
-
-    val importSelectedRendererPlugin: (Uri?) -> Unit = { pickedUri ->
-        if (pickedUri != null && !isImportingRendererPlugin) {
-            coroutineScope.launch {
-                isImportingRendererPlugin = true
-                rendererPluginImportError = null
-                displayPrefs.importPluginUri(
-                    sourceUri = pickedUri,
-                    rendererManager = gameEngine.rendererManager,
-                ).onSuccess { imported ->
-                    val loaded = withContext(Dispatchers.IO) {
-                        val all = gameEngine.rendererManager.getAvailableRenderers(forcePluginScan = true)
-                        val sel = gameEngine.rendererManager.getSelectedRendererDescriptor()
-                        val cfgSpec = gameEngine.rendererManager.getRendererConfigSpec(sel)
-                        val cfgState = gameEngine.rendererManager.getRendererConfigState(sel)
-                        LoadedRendererState(all, sel, cfgSpec, cfgState)
-                    }
-                    availableRenderers = loaded.availableRenderers
-                    selectedRendererDescriptor = loaded.selectedRenderer
-                    rendererConfigSpec = loaded.configSpec
-                    rendererConfigState = loaded.configState
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_renderer_import_success_format, imported.displayName),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    rendererPluginImportError = err.message ?: context.getString(R.string.settings_renderer_import_failed)
-                }
-                isImportingRendererPlugin = false
-            }
-        }
-    }
-    val rendererPluginPickerLauncher = if (!isInPreview) {
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri -> importSelectedRendererPlugin(uri) }
-    } else {
-        null
-    }
-    val launchRendererPluginPicker: () -> Unit = {
-        rendererPluginPickerLauncher?.launch(
-            arrayOf(
-                "application/zip",
-                "application/vnd.android.package-archive",
-                "application/octet-stream",
-                "*/*",
-            ),
-        )
-    }
-
-    val importSelectedVulkanDriver: (Uri?) -> Unit = { pickedUri ->
-        if (pickedUri != null && !isImportingVulkanDriver) {
-            coroutineScope.launch {
-                isImportingVulkanDriver = true
-                vulkanDriverImportError = null
-                displayPrefs.importVulkanDriverUri(
-                    sourceUri = pickedUri,
-                    vulkanDriverManager = gameEngine.vulkanDriverManager,
-                ).onSuccess { imported ->
-                    val (list, selected) = withContext(Dispatchers.IO) {
-                        val all = gameEngine.vulkanDriverManager.getAvailableDrivers()
-                        val sel = gameEngine.vulkanDriverManager.getSelectedDriverDescriptor()
-                        all to sel
-                    }
-                    availableVulkanDrivers = list
-                    selectedVulkanDriverDescriptor = selected
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_vulkan_driver_import_success_format, imported.displayName),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    vulkanDriverImportError = err.message ?: context.getString(R.string.settings_vulkan_driver_import_failed)
-                }
-                isImportingVulkanDriver = false
-            }
-        }
-    }
-    val vulkanDriverPickerLauncher = if (!isInPreview) {
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri -> importSelectedVulkanDriver(uri) }
-    } else {
-        null
-    }
-    val launchVulkanDriverPicker: () -> Unit = {
-        vulkanDriverPickerLauncher?.launch(
-            arrayOf(
-                "application/zip",
-                "application/x-zip-compressed",
-                "application/octet-stream",
-                "*/*",
-            ),
-        )
     }
 
     suspend fun <T> runWithValidMojangSession(
@@ -1690,252 +1203,6 @@ fun LauncherScreen(
             },
         )
     }
-    val rendererConfigSummary = remember(selectedRendererDescriptor, rendererConfigState) {
-        gameEngine.rendererManager.getRendererConfigSummary(
-            selectedRendererDescriptor,
-            rendererConfigState,
-        )
-    }
-    val displayState = remember(
-        selectedRendererDescriptor,
-        availableRenderers,
-        rendererConfigSpec,
-        rendererConfigState,
-        rendererConfigSummary,
-        isImportingRendererPlugin,
-        rendererPluginImportError,
-        displayPrefsState.resolutionScale,
-        displayPrefsState.ignoreNotch,
-        displayPrefsState.useAngle,
-        displayPrefsState.surfaceVsync,
-        displayPrefsState.useSurfaceViewRendering,
-        displayPrefsState.sustainedPerformanceMode,
-        displayPrefsState.useSystemVulkanDriver,
-        selectedVulkanDriverDescriptor,
-        availableVulkanDrivers,
-        isImportingVulkanDriver,
-        vulkanDriverImportError,
-    ) {
-        DisplayRendererSettingsState(
-            selectedRendererDescriptor = selectedRendererDescriptor,
-            availableRenderers = availableRenderers,
-            onRendererSelect = { newDescriptor ->
-                hasUserSelectedRenderer = true
-                selectedRendererDescriptor = newDescriptor
-                val spec = gameEngine.rendererManager.getRendererConfigSpec(newDescriptor)
-                rendererConfigSpec = spec
-                coroutineScope.launch {
-                    val loadedState = withContext(Dispatchers.IO) {
-                        gameEngine.rendererManager.setSelectedRenderer(newDescriptor)
-                        gameEngine.rendererManager.getRendererConfigState(newDescriptor)
-                    }
-                    if (selectedRendererDescriptor.id == newDescriptor.id) {
-                        rendererConfigState = loadedState
-                    }
-                }
-            },
-            rendererConfigSpec = rendererConfigSpec,
-            rendererConfigState = rendererConfigState,
-            rendererConfigSummary = rendererConfigSummary,
-            onRendererConfigStateChange = { nextState ->
-                rendererConfigState = nextState
-                val targetDescriptor = selectedRendererDescriptor
-                coroutineScope.launch(Dispatchers.IO) {
-                    gameEngine.rendererManager.saveRendererConfigState(targetDescriptor, nextState)
-                }
-            },
-            onResetRendererConfig = {
-                val targetDescriptor = selectedRendererDescriptor
-                coroutineScope.launch {
-                    val resetState = withContext(Dispatchers.IO) {
-                        gameEngine.rendererManager.resetRendererConfigState(targetDescriptor)
-                    }
-                    if (selectedRendererDescriptor.id == targetDescriptor.id) {
-                        rendererConfigState = resetState
-                    }
-                }
-            },
-            isImportingRendererPlugin = isImportingRendererPlugin,
-            rendererPluginImportError = rendererPluginImportError,
-            onImportRendererPluginClick = launchRendererPluginPicker,
-            onRequestDeletePlugin = { plugin ->
-                ui.activeDialog = LauncherDialog.ConfirmRemovePlugin(plugin)
-            },
-            resolutionScale = displayPrefsState.resolutionScale,
-            onResolutionScaleChange = { newScale ->
-                displayPrefs.saveResolutionScale(newScale)
-                displayPrefsState.resolutionScale = newScale
-            },
-            ignoreNotch = displayPrefsState.ignoreNotch,
-            onIgnoreNotchChange = { enabled ->
-                displayPrefs.saveIgnoreNotch(enabled)
-                displayPrefsState.ignoreNotch = enabled
-            },
-            useAngle = displayPrefsState.useAngle,
-            onUseAngleChange = { enabled ->
-                displayPrefs.saveUseAngle(enabled)
-                displayPrefsState.useAngle = enabled
-            },
-            surfaceVsync = displayPrefsState.surfaceVsync,
-            onSurfaceVsyncChange = { enabled ->
-                displayPrefs.saveSurfaceVsync(enabled)
-                displayPrefsState.surfaceVsync = enabled
-            },
-            useSurfaceViewRendering = displayPrefsState.useSurfaceViewRendering,
-            onUseSurfaceViewRenderingChange = { enabled ->
-                displayPrefs.saveUseSurfaceViewRendering(enabled)
-                displayPrefsState.useSurfaceViewRendering = enabled
-            },
-            sustainedPerformanceMode = displayPrefsState.sustainedPerformanceMode,
-            onSustainedPerformanceModeChange = { enabled ->
-                displayPrefs.saveSustainedPerformanceMode(enabled)
-                displayPrefsState.sustainedPerformanceMode = enabled
-            },
-            useSystemVulkanDriver = displayPrefsState.useSystemVulkanDriver,
-            onUseSystemVulkanDriverChange = { enabled ->
-                displayPrefs.saveUseSystemVulkanDriver(enabled)
-                displayPrefsState.useSystemVulkanDriver = enabled
-            },
-            selectedVulkanDriverDescriptor = selectedVulkanDriverDescriptor,
-            availableVulkanDrivers = availableVulkanDrivers,
-            onVulkanDriverSelect = { descriptor ->
-                hasUserSelectedVulkan = true
-                selectedVulkanDriverDescriptor = descriptor
-                vulkanDriverImportError = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    gameEngine.vulkanDriverManager.setSelectedDriver(descriptor.id)
-                }
-            },
-            isImportingVulkanDriver = isImportingVulkanDriver,
-            vulkanDriverImportError = vulkanDriverImportError,
-            onImportVulkanDriverClick = launchVulkanDriverPicker,
-            onRequestDeleteVulkanDriver = { driver ->
-                ui.activeDialog = LauncherDialog.ConfirmRemoveVulkanDriver(driver)
-            },
-        )
-    }
-    val horizonDisplayState = remember(
-        selectedRendererDescriptor,
-        availableRenderers,
-        rendererConfigSpec,
-        rendererConfigState,
-        rendererConfigSummary,
-        isImportingRendererPlugin,
-        rendererPluginImportError,
-        horizonDisplayPrefsState.resolutionScale,
-        horizonDisplayPrefsState.ignoreNotch,
-        horizonDisplayPrefsState.surfaceVsync,
-        horizonDisplayPrefsState.sustainedPerformanceMode,
-    ) {
-        DisplayRendererSettingsState(
-            selectedRendererDescriptor = selectedRendererDescriptor,
-            availableRenderers = availableRenderers,
-            onRendererSelect = {},
-            rendererConfigSpec = rendererConfigSpec,
-            rendererConfigState = rendererConfigState,
-            rendererConfigSummary = rendererConfigSummary,
-            onRendererConfigStateChange = {},
-            onResetRendererConfig = {},
-            isImportingRendererPlugin = isImportingRendererPlugin,
-            rendererPluginImportError = rendererPluginImportError,
-            onImportRendererPluginClick = launchRendererPluginPicker,
-            onRequestDeletePlugin = {},
-            resolutionScale = horizonDisplayPrefsState.resolutionScale,
-            onResolutionScaleChange = { newScale ->
-                horizonDisplayPrefs.saveResolutionScale(newScale)
-                horizonDisplayPrefsState.resolutionScale = newScale
-            },
-            ignoreNotch = horizonDisplayPrefsState.ignoreNotch,
-            onIgnoreNotchChange = { enabled ->
-                horizonDisplayPrefs.saveIgnoreNotch(enabled)
-                horizonDisplayPrefsState.ignoreNotch = enabled
-            },
-            useAngle = false,
-            onUseAngleChange = {},
-            surfaceVsync = horizonDisplayPrefsState.surfaceVsync,
-            onSurfaceVsyncChange = { enabled ->
-                horizonDisplayPrefs.saveSurfaceVsync(enabled)
-                horizonDisplayPrefsState.surfaceVsync = enabled
-            },
-            useSurfaceViewRendering = false,
-            onUseSurfaceViewRenderingChange = {},
-            sustainedPerformanceMode = horizonDisplayPrefsState.sustainedPerformanceMode,
-            onSustainedPerformanceModeChange = { enabled ->
-                horizonDisplayPrefs.saveSustainedPerformanceMode(enabled)
-                horizonDisplayPrefsState.sustainedPerformanceMode = enabled
-            },
-            useSystemVulkanDriver = true,
-            onUseSystemVulkanDriverChange = {},
-            selectedVulkanDriverDescriptor = VulkanDriverDescriptor.defaultOption(),
-            availableVulkanDrivers = listOf(VulkanDriverDescriptor.defaultOption()),
-            onVulkanDriverSelect = {},
-            isImportingVulkanDriver = false,
-            vulkanDriverImportError = null,
-            onImportVulkanDriverClick = {},
-            onRequestDeleteVulkanDriver = {},
-        )
-    }
-    val javaState = remember(
-        autoSelectRuntime,
-        selectedJavaRuntime,
-        memoryBounds,
-        allocatedMemoryMb,
-        customJvmArgs,
-        installedRuntimes,
-        downloadingRuntime,
-        runtimeDownloadProgress,
-        runtimeDownloadStage,
-        runtimeErrorByVersion,
-        isImportingRuntime,
-        runtimeImportError,
-    ) {
-        JavaTweakSettingsState(
-            autoSelectRuntime = autoSelectRuntime,
-            onAutoSelectRuntimeChange = { enabled ->
-                autoSelectRuntime = enabled
-                javaPrefs.saveAutoSelectRuntime(enabled)
-            },
-            selectedJavaRuntime = selectedJavaRuntime,
-            onSelectedJavaRuntimeChange = { runtime ->
-                selectedJavaRuntime = runtime
-                javaPrefs.saveSelectedRuntime(runtime)
-            },
-            memoryBounds = memoryBounds,
-            allocatedMemoryMb = allocatedMemoryMb,
-            onAllocatedMemoryChange = { mb ->
-                hasUserEditedMemory = true
-                allocatedMemoryMb = JavaPreferences.snapMemoryMb(mb, memoryBounds)
-                val currentBounds = memoryBounds
-                coroutineScope.launch(Dispatchers.IO) {
-                    javaPrefs.saveMemoryAllocationMb(mb, currentBounds)
-                }
-            },
-            customJvmArgs = customJvmArgs,
-            onCustomJvmArgsChange = { rawArgs ->
-                customJvmArgs = rawArgs
-                javaPrefs.saveCustomJvmArgs(rawArgs)
-            },
-            onResetCustomJvmArgs = {
-                customJvmArgs = ""
-                javaPrefs.resetCustomJvmArgs()
-            },
-            installedRuntimes = installedRuntimes,
-            downloadingRuntime = downloadingRuntime,
-            runtimeDownloadProgress = runtimeDownloadProgress,
-            runtimeDownloadStage = runtimeDownloadStage,
-            runtimeErrorByVersion = runtimeErrorByVersion,
-            onDownloadRuntime = { runtime -> installOrReinstallRuntime(runtime, false) },
-            onReinstallRuntime = { runtime -> installOrReinstallRuntime(runtime, true) },
-            onCancelRuntimeDownload = cancelRuntimeDownload,
-            onRequestDeleteRuntime = { runtime ->
-                ui.activeDialog = LauncherDialog.ConfirmRemoveRuntime(runtime)
-            },
-            isImportingRuntime = isImportingRuntime,
-            runtimeImportError = runtimeImportError,
-            onImportRuntimeClick = launchRuntimePicker,
-        )
-    }
-
     val controlsController = rememberControlsLayoutController(
         context = context,
         isInPreview = isInPreview,
@@ -1947,14 +1214,10 @@ fun LauncherScreen(
     }
 
     val viewportBridge = remember(
-        engineStatus,
         selectedAccount,
         activeUsername,
         launchUsername,
         animSpeed,
-        isEnginePreparing,
-        downloadingRuntime,
-        runtimeDownloadJob,
         effectiveProgressTask,
         effectiveSnapshot,
         controlsController,
@@ -1966,16 +1229,12 @@ fun LauncherScreen(
             coroutineScope = coroutineScope,
             soundPlayer = soundPlayer,
             instanceManager = instanceManager,
-            gameEngine = gameEngine,
             accountStore = accountStore,
             appearancePrefs = appearancePrefs,
-            engineStatus = engineStatus,
             selectedAccount = selectedAccount,
             activeUsername = activeUsername,
             launchUsername = launchUsername,
             animSpeed = animSpeed,
-            isEnginePreparing = isEnginePreparing,
-            isDownloadingRuntime = downloadingRuntime != null || runtimeDownloadJob != null,
             sharedTimeSeconds = sharedTimeSeconds,
             dialogBlurProgress = dialogBlurState,
             effectiveProgressTask = effectiveProgressTask,
@@ -1988,10 +1247,6 @@ fun LauncherScreen(
             onInstancesChange = { instances = it },
             onSelectedInstanceIdChange = { selectedInstanceId = it },
             onAccentColorChange = { accentColor = it },
-            onRefreshRenderersAndSelection = refreshRenderersAndSelection,
-            onRefreshVulkanDriversAndSelection = refreshVulkanDriversAndSelection,
-            onDeleteInstalledRuntime = deleteInstalledRuntime,
-            onCancelRuntimeDownload = cancelRuntimeDownload,
             onStartMicrosoftAuthVerification = startMicrosoftAuthVerification,
             verifyAccountProfile = { accountToVerify ->
                 runWithValidMojangSession(accountToVerify) { _, token ->
@@ -2007,8 +1262,6 @@ fun LauncherScreen(
         accountState = accountState,
         appearanceState = appearanceState,
         displayState = displayState,
-        horizonDisplayState = horizonDisplayState,
-        javaState = javaState,
         bridge = viewportBridge,
         modifier = modifier,
     )
@@ -2021,8 +1274,6 @@ internal fun LauncherScreenBody(
     accountState: AccountPanelState,
     appearanceState: AppearanceSettingsState,
     displayState: DisplayRendererSettingsState,
-    horizonDisplayState: DisplayRendererSettingsState,
-    javaState: JavaTweakSettingsState,
     bridge: LauncherViewportBridge,
     modifier: Modifier = Modifier,
 ) {
@@ -2339,8 +1590,6 @@ internal fun LauncherScreenBody(
                     accountState = accountState,
                     appearanceState = appearanceState,
                     displayState = displayState,
-                    horizonDisplayState = horizonDisplayState,
-                    javaState = javaState,
                     controlsState = bridge.controlsController?.toSettingsState() ?: ControlsSettingsState(),
                     backdropState = BackdropSurfaceState(
                         screenWidth = screenWidth,
@@ -2404,10 +1653,6 @@ internal fun LauncherScreenBody(
                         if (ui.isPlayTransitionActive) {
                             return@RightPlayAndSkinPanel
                         }
-                        if (bridge.engineStatus.state == GameEngineState.RUNNING) {
-                            bridge.gameEngine.stopActiveGame()
-                            return@RightPlayAndSkinPanel
-                        }
                         val targetInstance = instancesState.instances.firstOrNull { it.id == instancesState.selectedInstanceId }
                             ?: instancesState.instances.firstOrNull()
                         if (targetInstance == null) {
@@ -2418,35 +1663,15 @@ internal fun LauncherScreenBody(
                             ui.transitionLabelTitle = ""
                             ui.activeEngineLaunchJob?.cancel()
                             ui.activeEngineLaunchJob = bridge.coroutineScope.launch {
-                                // Horizon's exporters need its pinned Java (25), from the
-                                // launcher's installed runtimes; null lets it try JAVA_HOME/PATH.
-                                val horizonJavaHome = javaState.installedRuntimes
-                                    .entries
-                                    .firstOrNull { it.key.major == HorizonLauncher.PINNED_JAVA_MAJOR }
-                                    ?.value
-                                    ?.execHomeDir
-                                    ?.absolutePath
                                 executePlayLaunch(
                                     targetInstance = targetInstance,
                                     ui = ui,
                                     bridge = bridge,
                                     accounts = accountState.accounts,
-                                    preferredRuntime = JavaPreferences.resolvePreferredRuntime(
-                                        autoSelectRuntime = javaState.autoSelectRuntime,
-                                        selectedRuntime = javaState.selectedJavaRuntime,
-                                    ),
-                                    allocatedMemoryMb = javaState.allocatedMemoryMb,
-                                    customJvmArgs = javaState.customJvmArgs,
-                                    selectedRendererDescriptor = displayState.selectedRendererDescriptor,
-                                    useSystemVulkanDriver = displayState.useSystemVulkanDriver,
-                                    selectedVulkanDriverDescriptor = displayState.selectedVulkanDriverDescriptor,
                                     resolutionScale = displayState.resolutionScale,
                                     ignoreNotch = displayState.ignoreNotch,
-                                    useAngle = displayState.useAngle,
-                                    useSurfaceViewRendering = displayState.useSurfaceViewRendering,
                                     sustainedPerformanceMode = displayState.sustainedPerformanceMode,
                                     surfaceVsync = displayState.surfaceVsync,
-                                    javaHome = horizonJavaHome,
                                 )
                             }
                         }
@@ -2524,15 +1749,11 @@ internal fun LauncherScreenBody(
                                 ui.activeAuthTask = null
                                 ui.authSnapshot = null
                             }
-                            if (ui.activeEngineTask != null || bridge.isEnginePreparing || ui.activeEngineLaunchJob != null) {
+                            if (ui.activeEngineTask != null || ui.activeEngineLaunchJob != null) {
                                 ui.activeEngineLaunchJob?.cancel()
                                 ui.activeEngineLaunchJob = null
                                 ui.activeEngineTask = null
                                 ui.engineSnapshot = null
-                                bridge.gameEngine.cancelPreparation()
-                            }
-                            if (ui.activeRuntimeTask != null || bridge.isDownloadingRuntime) {
-                                bridge.onCancelRuntimeDownload()
                             }
                         },
                         screenWidth = screenWidth,
@@ -2633,28 +1854,6 @@ internal fun LauncherScreenBody(
                     bridge.onSelectedInstanceIdChange(remaining.firstOrNull()?.id.orEmpty())
                 }
                 ui.activeDialog = null
-            },
-            onConfirmRemoveRuntime = { runtime ->
-                ui.activeDialog = null
-                bridge.onDeleteInstalledRuntime(runtime)
-            },
-            onConfirmRemovePlugin = { targetPlugin ->
-                ui.activeDialog = null
-                bridge.coroutineScope.launch {
-                    withContext(Dispatchers.IO) {
-                        bridge.gameEngine.rendererManager.deletePlugin(targetPlugin.id)
-                    }
-                    bridge.onRefreshRenderersAndSelection()
-                }
-            },
-            onConfirmRemoveVulkanDriver = { targetDriver ->
-                ui.activeDialog = null
-                bridge.coroutineScope.launch {
-                    withContext(Dispatchers.IO) {
-                        bridge.gameEngine.vulkanDriverManager.deleteDriver(targetDriver.id)
-                    }
-                    bridge.onRefreshVulkanDriversAndSelection()
-                }
             },
             onAddControlLayoutConfirm = { name ->
                 ui.activeDialog = null

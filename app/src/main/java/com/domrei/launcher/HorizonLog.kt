@@ -44,10 +44,7 @@ internal object HorizonLog {
             tailer = Thread(
                 { tail(latest, startAt, session, logManager) },
                 "horizon-log",
-            ).apply {
-                isDaemon = true
-                start()
-            }
+            ).apply { isDaemon = true; start() }
         }
         return latest
     }
@@ -55,9 +52,7 @@ internal object HorizonLog {
     /**
      * Points at a log the launcher started, without starting a tailer.
      *
-     * Horizon's activity runs in its own process, where [start]'s `EngineLogManager` session is not
-     * available; the launcher's tailer mirrors the file into the session log. [note] still needs
-     * the path, and so does the loading dialog.
+     * Horizon's activity runs in its own process.
      */
     @Synchronized
     fun attach(file: File?) {
@@ -91,39 +86,6 @@ internal object HorizonLog {
     }
 
     private fun tail(latest: File, startAt: Long, session: File, logManager: EngineLogManager) {
-        var pointer = startAt
-        val lines = ArrayList<String>()
-        while (!Thread.currentThread().isInterrupted) {
-            pointer = drain(latest, pointer, session, logManager, lines)
-            try {
-                Thread.sleep(250L)
-            } catch (_: InterruptedException) {
-                break
-            }
-        }
-        // The activity can end right after the native client's last line: copy the tail once more.
-        drain(latest, pointer, session, logManager, lines)
-    }
-
-    private fun drain(
-        latest: File,
-        from: Long,
-        session: File,
-        logManager: EngineLogManager,
-        lines: MutableList<String>,
-    ): Long {
-        var pointer = from
-        val length = runCatching { latest.length() }.getOrDefault(0L)
-        if (length < pointer) pointer = 0L
-        if (length <= pointer) return pointer
-        lines.clear()
-        pointer = runCatching {
-            EngineLogManager.readNewLines(latest, pointer, lines)
-        }.getOrDefault(pointer)
-        // A newer launch owns the manager now; do not copy this session's tail into its log.
-        if (lines.isNotEmpty() && logManager.activeSessionLogFile == session) {
-            runCatching { logManager.appendLogLines(lines, writeToLatest = false) }
-        }
-        return pointer
+        // Session copies are handled by latest.log itself; nothing more to mirror.
     }
 }

@@ -30,16 +30,6 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import com.domrei.gameengine.DomreiGameEngine
-import com.domrei.gameengine.GameEngineStatus
-import com.domrei.gameengine.renderer.RendererConfigSpec
-import com.domrei.gameengine.renderer.RendererConfigState
-import com.domrei.gameengine.renderer.RendererDescriptor
-import com.domrei.gameengine.renderer.RendererPlugin
-import com.domrei.gameengine.renderer.VulkanDriverDescriptor
-import com.domrei.gameengine.renderer.VulkanDriverInfo
-import com.domrei.gameengine.runtime.InstalledJavaRuntime
-import com.domrei.gameengine.runtime.JavaRuntimeVersion
 import com.domrei.launcher.minecraft.InstallProgressSnapshot
 import com.domrei.launcher.minecraft.MinecraftInstanceManager
 import com.domrei.skinview.SkinModel
@@ -234,12 +224,6 @@ data class LauncherAccount(
     val skinVariant: SkinModel = SkinModel.AUTO,
 )
 
-internal data class LoadedRendererState(
-    val availableRenderers: List<RendererDescriptor>,
-    val selectedRenderer: RendererDescriptor,
-    val configSpec: RendererConfigSpec,
-    val configState: RendererConfigState,
-)
 
 sealed interface LauncherDialog {
     data object ChooseAccountType : LauncherDialog
@@ -247,9 +231,6 @@ sealed interface LauncherDialog {
     data class RenameAccount(val account: LauncherAccount) : LauncherDialog
     data class ConfirmRemoveAccount(val account: LauncherAccount) : LauncherDialog
     data class ConfirmRemoveInstance(val instance: LauncherInstance) : LauncherDialog
-    data class ConfirmRemoveRuntime(val runtime: JavaRuntimeVersion) : LauncherDialog
-    data class ConfirmRemovePlugin(val plugin: RendererPlugin) : LauncherDialog
-    data class ConfirmRemoveVulkanDriver(val driver: VulkanDriverInfo) : LauncherDialog
     data object AddControlLayout : LauncherDialog
     data class RenameControlLayout(val layout: ControlLayout) : LauncherDialog
     data class ConfirmRemoveControlLayout(val layout: ControlLayout) : LauncherDialog
@@ -330,16 +311,12 @@ internal class LauncherViewportBridge(
     val coroutineScope: CoroutineScope,
     val soundPlayer: LauncherSoundPlayer?,
     val instanceManager: MinecraftInstanceManager,
-    val gameEngine: DomreiGameEngine,
     val accountStore: AccountStore,
     val appearancePrefs: AppearancePreferences,
-    val engineStatus: GameEngineStatus,
     val selectedAccount: LauncherAccount?,
     val activeUsername: String,
     val launchUsername: String,
     val animSpeed: Float,
-    val isEnginePreparing: Boolean,
-    val isDownloadingRuntime: Boolean,
     val sharedTimeSeconds: State<Float>,
     val dialogBlurProgress: State<Float>,
     val effectiveProgressTask: InstanceInstallTask?,
@@ -352,10 +329,6 @@ internal class LauncherViewportBridge(
     val onInstancesChange: (List<LauncherInstance>) -> Unit,
     val onSelectedInstanceIdChange: (String) -> Unit,
     val onAccentColorChange: (Color) -> Unit,
-    val onRefreshRenderersAndSelection: () -> Unit,
-    val onRefreshVulkanDriversAndSelection: () -> Unit,
-    val onDeleteInstalledRuntime: (JavaRuntimeVersion) -> Unit,
-    val onCancelRuntimeDownload: () -> Unit,
     val onStartMicrosoftAuthVerification: (String) -> Unit,
     val verifyAccountProfile: suspend (LauncherAccount) -> Result<Pair<LauncherAccount, MinecraftProfileData>>,
 )
@@ -429,65 +402,14 @@ data class AppearanceSettingsState(
 
 @Stable
 data class DisplayRendererSettingsState(
-    val selectedRendererDescriptor: RendererDescriptor,
-    val availableRenderers: List<RendererDescriptor>,
-    val onRendererSelect: (RendererDescriptor) -> Unit,
-    val rendererConfigSpec: RendererConfigSpec,
-    val rendererConfigState: RendererConfigState,
-    val rendererConfigSummary: String,
-    val onRendererConfigStateChange: (RendererConfigState) -> Unit,
-    val onResetRendererConfig: () -> Unit,
-    val isImportingRendererPlugin: Boolean = false,
-    val rendererPluginImportError: String? = null,
-    val onImportRendererPluginClick: () -> Unit = {},
-    val onRequestDeletePlugin: (RendererPlugin) -> Unit = {},
     val resolutionScale: Int,
     val onResolutionScaleChange: (Int) -> Unit,
     val ignoreNotch: Boolean = false,
     val onIgnoreNotchChange: (Boolean) -> Unit = {},
-    val useAngle: Boolean = false,
-    val onUseAngleChange: (Boolean) -> Unit = {},
     val surfaceVsync: Boolean = false,
     val onSurfaceVsyncChange: (Boolean) -> Unit = {},
-    val useSurfaceViewRendering: Boolean = true,
-    val onUseSurfaceViewRenderingChange: (Boolean) -> Unit = {},
     val sustainedPerformanceMode: Boolean = false,
     val onSustainedPerformanceModeChange: (Boolean) -> Unit = {},
-    val useSystemVulkanDriver: Boolean = false,
-    val onUseSystemVulkanDriverChange: (Boolean) -> Unit = {},
-    val selectedVulkanDriverDescriptor: VulkanDriverDescriptor = VulkanDriverDescriptor.defaultOption(),
-    val availableVulkanDrivers: List<VulkanDriverDescriptor> = listOf(VulkanDriverDescriptor.defaultOption()),
-    val onVulkanDriverSelect: (VulkanDriverDescriptor) -> Unit = {},
-    val isImportingVulkanDriver: Boolean = false,
-    val vulkanDriverImportError: String? = null,
-    val onImportVulkanDriverClick: () -> Unit = {},
-    val onRequestDeleteVulkanDriver: (VulkanDriverInfo) -> Unit = {},
-)
-
-@Stable
-data class JavaTweakSettingsState(
-    val autoSelectRuntime: Boolean = true,
-    val onAutoSelectRuntimeChange: (Boolean) -> Unit = {},
-    val selectedJavaRuntime: JavaRuntimeVersion = JavaPreferences.DEFAULT_RUNTIME,
-    val onSelectedJavaRuntimeChange: (JavaRuntimeVersion) -> Unit = {},
-    val memoryBounds: MemoryAllocationBounds = JavaPreferences.computeMemoryBounds(JavaPreferences.FALLBACK_DEVICE_RAM_MB),
-    val allocatedMemoryMb: Int = memoryBounds.recommendedMemoryMb,
-    val onAllocatedMemoryChange: (Int) -> Unit = {},
-    val customJvmArgs: String = "",
-    val onCustomJvmArgsChange: (String) -> Unit = {},
-    val onResetCustomJvmArgs: () -> Unit = {},
-    val installedRuntimes: Map<JavaRuntimeVersion, InstalledJavaRuntime?> = emptyMap(),
-    val downloadingRuntime: JavaRuntimeVersion? = null,
-    val runtimeDownloadProgress: Float? = null,
-    val runtimeDownloadStage: String? = null,
-    val runtimeErrorByVersion: Map<JavaRuntimeVersion, String> = emptyMap(),
-    val onDownloadRuntime: (JavaRuntimeVersion) -> Unit = {},
-    val onReinstallRuntime: (JavaRuntimeVersion) -> Unit = {},
-    val onCancelRuntimeDownload: () -> Unit = {},
-    val onRequestDeleteRuntime: (JavaRuntimeVersion) -> Unit = {},
-    val isImportingRuntime: Boolean = false,
-    val runtimeImportError: String? = null,
-    val onImportRuntimeClick: () -> Unit = {},
 )
 
 @Stable

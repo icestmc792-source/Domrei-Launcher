@@ -1,7 +1,7 @@
 package com.domrei.launcher.hud
 
 import com.domrei.gameengine.GameSidebarEdge
-import com.domrei.gameengine.R
+import com.domrei.launcher.R
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter

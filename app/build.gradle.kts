@@ -14,7 +14,7 @@ android {
         applicationId = "com.domrei.launcher"
         minSdk = 24
         // Fork: targetSdk 28 lets Horizon's prepare exec the JRE from app data (W^X blocks that at
-        // 29+). The Java engine keeps using JLI_Launch in-process regardless.
+        // 29+). Horizon's exporters need that runtime.
         targetSdk = 28
         versionCode = 1
         versionName = "1.0"
@@ -86,8 +86,7 @@ kotlin {
 
 dependencies {
     implementation(project(":skinview"))
-    implementation(project(":game-engine"))
-    implementation(project(":Domrei-UI-Components"))
+        implementation(project(":Domrei-UI-Components"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -98,6 +97,8 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.kotlinx.coroutines.android)
+    implementation("org.tukaani:xz:1.9")
+    implementation("org.apache.commons:commons-compress:1.26.1")
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     testImplementation(libs.kotlinx.coroutines.android)

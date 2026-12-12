@@ -288,10 +288,10 @@ class JdkManager(
             cacheDir.mkdirs()
 
             if (forceReinstall) {
-                DomreiJliRunner.restoreWritablePermissions(storageDir)
+                runCatching { storageDir.setWritable(true, true) }
                 storageDir.deleteRecursively()
                 if (execDir.absolutePath != storageDir.absolutePath) {
-                    DomreiJliRunner.restoreWritablePermissions(execDir)
+                    runCatching { execDir.setWritable(true, true) }
                     execDir.deleteRecursively()
                 }
             }
@@ -421,7 +421,7 @@ class JdkManager(
         var deleted = true
         listOf(storageDir, execDir, cacheDir).distinctBy { it.absolutePath }.forEach { dir ->
             if (dir.exists()) {
-                DomreiJliRunner.restoreWritablePermissions(dir)
+                runCatching { dir.setWritable(true, true) }
                 if (!dir.deleteRecursively() && dir.exists()) {
                     deleted = false
                 }
@@ -487,7 +487,7 @@ class JdkManager(
                 getInstalledRuntime(detectedVersion, abi)
                     ?: throw IOException("Imported runtime is incompatible with ${abi.androidAbi} (missing libjvm.so)")
             } finally {
-                DomreiJliRunner.restoreWritablePermissions(stagingDir)
+                runCatching { stagingDir.setWritable(true, true) }
                 stagingDir.deleteRecursively()
             }
         }.onFailure { if (it is CancellationException) throw it }

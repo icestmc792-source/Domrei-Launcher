@@ -78,12 +78,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import com.domrei.gameengine.renderer.RendererConfigSpec
-import com.domrei.gameengine.renderer.RendererConfigState
-import com.domrei.gameengine.renderer.RendererDescriptor
-import com.domrei.gameengine.renderer.RendererPlugin
-import com.domrei.gameengine.renderer.VulkanDriverDescriptor
-import com.domrei.gameengine.renderer.VulkanDriverInfo
 import com.domrei.gameengine.runtime.InstalledJavaRuntime
 import com.domrei.gameengine.runtime.JavaRuntimeVersion
 import com.domrei.launcher.ui.theme.LauncherColorTokens
@@ -118,10 +112,6 @@ internal enum class SettingsCategory(
     @StringRes val titleRes: Int,
     @DrawableRes val iconRes: Int,
 ) {
-    JAVA_SETTINGS(
-        titleRes = R.string.settings_category_java_settings,
-        iconRes = R.drawable.ic_java_tweak,
-    ),
     HORIZON_SETTINGS(
         titleRes = R.string.settings_category_horizon_settings,
         iconRes = R.drawable.ic_display_renderer,
@@ -140,12 +130,10 @@ internal enum class SettingsCategory(
 internal fun SettingsPanelContent(
     appearanceState: AppearanceSettingsState,
     displayState: DisplayRendererSettingsState,
-    horizonDisplayState: DisplayRendererSettingsState,
-    javaState: JavaTweakSettingsState,
     controlsState: ControlsSettingsState = ControlsSettingsState(),
 ) {
     val colors = LauncherTheme.colors
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.JAVA_SETTINGS) }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.HORIZON_SETTINGS) }
     val categoryScrollState = rememberScrollState()
     val categoryTabBounds = remember { mutableStateMapOf<SettingsCategory, Pair<Float, Float>>() }
     val indicatorCenterX = remember { Animatable(0f) }
@@ -305,40 +293,6 @@ internal fun SettingsPanelContent(
                 .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets(bottom = 21.dp))),
         ) { category, _ ->
             when (category) {
-                SettingsCategory.JAVA_SETTINGS -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        DisplaySettingsCard(displayState, showJavaRenderer = true)
-                        JavaTweakSettingsContent(
-                            autoSelectRuntime = javaState.autoSelectRuntime,
-                            onAutoSelectRuntimeChange = javaState.onAutoSelectRuntimeChange,
-                            selectedJavaRuntime = javaState.selectedJavaRuntime,
-                            onSelectedJavaRuntimeChange = javaState.onSelectedJavaRuntimeChange,
-                            memoryBounds = javaState.memoryBounds,
-                            allocatedMemoryMb = javaState.allocatedMemoryMb,
-                            onAllocatedMemoryChange = javaState.onAllocatedMemoryChange,
-                            customJvmArgs = javaState.customJvmArgs,
-                            onCustomJvmArgsChange = javaState.onCustomJvmArgsChange,
-                            onResetCustomJvmArgs = javaState.onResetCustomJvmArgs,
-                            installedRuntimes = javaState.installedRuntimes,
-                            downloadingRuntime = javaState.downloadingRuntime,
-                            runtimeDownloadProgress = javaState.runtimeDownloadProgress,
-                            runtimeDownloadStage = javaState.runtimeDownloadStage,
-                            runtimeErrorByVersion = javaState.runtimeErrorByVersion,
-                            onDownloadRuntime = javaState.onDownloadRuntime,
-                            onReinstallRuntime = javaState.onReinstallRuntime,
-                            onCancelRuntimeDownload = javaState.onCancelRuntimeDownload,
-                            onRequestDeleteRuntime = javaState.onRequestDeleteRuntime,
-                            isImportingRuntime = javaState.isImportingRuntime,
-                            runtimeImportError = javaState.runtimeImportError,
-                            onImportRuntimeClick = javaState.onImportRuntimeClick,
-                        )
-                    }
-                }
                 SettingsCategory.HORIZON_SETTINGS -> {
                     Column(
                         modifier = Modifier
@@ -346,7 +300,7 @@ internal fun SettingsPanelContent(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DisplaySettingsCard(horizonDisplayState, showJavaRenderer = false, minResolutionScale = 50, showVulkanDriver = false)
+                        DisplaySettingsCard(displayState, showJavaRenderer = false, minResolutionScale = 50)
                     }
                 }
                 SettingsCategory.CONTROLS -> Column(
@@ -971,395 +925,49 @@ private fun DisplaySettingsCard(
     showVulkanDriver: Boolean = true,
 ) {
     DisplayAndRendererSettingsContent(
-        showJavaRenderer = showJavaRenderer,
+        resolutionScale = displayState.resolutionScale,
+        onResolutionScaleChange = displayState.onResolutionScaleChange,
+        ignoreNotch = displayState.ignoreNotch,
+        onIgnoreNotchChange = displayState.onIgnoreNotchChange,
+        surfaceVsync = displayState.surfaceVsync,
+        onSurfaceVsyncChange = displayState.onSurfaceVsyncChange,
+        sustainedPerformanceMode = displayState.sustainedPerformanceMode,
+        onSustainedPerformanceModeChange = displayState.onSustainedPerformanceModeChange,
         minResolutionScale = minResolutionScale,
         showVulkanDriver = showVulkanDriver,
-            selectedRendererDescriptor = displayState.selectedRendererDescriptor,
-            availableRenderers = displayState.availableRenderers,
-            onRendererSelect = displayState.onRendererSelect,
-            rendererConfigSpec = displayState.rendererConfigSpec,
-            rendererConfigState = displayState.rendererConfigState,
-            rendererConfigSummary = displayState.rendererConfigSummary,
-            onRendererConfigStateChange = displayState.onRendererConfigStateChange,
-            onResetRendererConfig = displayState.onResetRendererConfig,
-            isImportingRendererPlugin = displayState.isImportingRendererPlugin,
-            rendererPluginImportError = displayState.rendererPluginImportError,
-            onImportRendererPluginClick = displayState.onImportRendererPluginClick,
-            onRequestDeletePlugin = displayState.onRequestDeletePlugin,
-            resolutionScale = displayState.resolutionScale,
-            onResolutionScaleChange = displayState.onResolutionScaleChange,
-            ignoreNotch = displayState.ignoreNotch,
-            onIgnoreNotchChange = displayState.onIgnoreNotchChange,
-            useAngle = displayState.useAngle,
-            onUseAngleChange = displayState.onUseAngleChange,
-            surfaceVsync = displayState.surfaceVsync,
-            onSurfaceVsyncChange = displayState.onSurfaceVsyncChange,
-            useSurfaceViewRendering = displayState.useSurfaceViewRendering,
-            onUseSurfaceViewRenderingChange = displayState.onUseSurfaceViewRenderingChange,
-            sustainedPerformanceMode = displayState.sustainedPerformanceMode,
-            onSustainedPerformanceModeChange = displayState.onSustainedPerformanceModeChange,
-            useSystemVulkanDriver = displayState.useSystemVulkanDriver,
-            onUseSystemVulkanDriverChange = displayState.onUseSystemVulkanDriverChange,
-            selectedVulkanDriverDescriptor = displayState.selectedVulkanDriverDescriptor,
-            availableVulkanDrivers = displayState.availableVulkanDrivers,
-            onVulkanDriverSelect = displayState.onVulkanDriverSelect,
-            isImportingVulkanDriver = displayState.isImportingVulkanDriver,
-            vulkanDriverImportError = displayState.vulkanDriverImportError,
-            onImportVulkanDriverClick = displayState.onImportVulkanDriverClick,
-            onRequestDeleteVulkanDriver = displayState.onRequestDeleteVulkanDriver,
-        )
+    )
 }
 
 @Composable
 internal fun DisplayAndRendererSettingsContent(
-    selectedRendererDescriptor: RendererDescriptor,
-    availableRenderers: List<RendererDescriptor>,
-    onRendererSelect: (RendererDescriptor) -> Unit,
-    rendererConfigSpec: RendererConfigSpec,
-    rendererConfigState: RendererConfigState,
-    rendererConfigSummary: String,
-    onRendererConfigStateChange: (RendererConfigState) -> Unit,
-    onResetRendererConfig: () -> Unit,
-    isImportingRendererPlugin: Boolean = false,
-    rendererPluginImportError: String? = null,
-    onImportRendererPluginClick: () -> Unit = {},
-    onRequestDeletePlugin: (RendererPlugin) -> Unit = {},
     resolutionScale: Int,
     onResolutionScaleChange: (Int) -> Unit,
     ignoreNotch: Boolean = false,
     onIgnoreNotchChange: (Boolean) -> Unit = {},
-    useAngle: Boolean = false,
-    onUseAngleChange: (Boolean) -> Unit = {},
     surfaceVsync: Boolean = false,
     onSurfaceVsyncChange: (Boolean) -> Unit = {},
-    useSurfaceViewRendering: Boolean = true,
-    onUseSurfaceViewRenderingChange: (Boolean) -> Unit = {},
     sustainedPerformanceMode: Boolean = false,
     onSustainedPerformanceModeChange: (Boolean) -> Unit = {},
-    useSystemVulkanDriver: Boolean = false,
-    onUseSystemVulkanDriverChange: (Boolean) -> Unit = {},
-    selectedVulkanDriverDescriptor: VulkanDriverDescriptor = VulkanDriverDescriptor.defaultOption(),
-    availableVulkanDrivers: List<VulkanDriverDescriptor> = listOf(VulkanDriverDescriptor.defaultOption()),
-    onVulkanDriverSelect: (VulkanDriverDescriptor) -> Unit = {},
-    isImportingVulkanDriver: Boolean = false,
-    vulkanDriverImportError: String? = null,
-    onImportVulkanDriverClick: () -> Unit = {},
-    onRequestDeleteVulkanDriver: (VulkanDriverInfo) -> Unit = {},
-    showJavaRenderer: Boolean = true,
     minResolutionScale: Int = 25,
     showVulkanDriver: Boolean = true,
 ) {
     val colors = LauncherTheme.colors
-    var isRendererDropdownOpen by remember { mutableStateOf(false) }
-    var isConfigDropdownOpen by remember { mutableStateOf(false) }
-    var isVulkanDriverDropdownOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(useSystemVulkanDriver) {
-        if (useSystemVulkanDriver) {
-            isVulkanDriverDropdownOpen = false
-        }
-    }
 
     DomreiCard(modifier = Modifier.fillMaxWidth()) {
-        if (showJavaRenderer) {
-            // 1. MojoLauncher Renderer Selector + External Plugins
-            DomreiDropdownCard(
-                selectedValue = selectedRendererDescriptor.displayName,
-                expanded = isRendererDropdownOpen,
-                onExpandedChange = { isRendererDropdownOpen = it },
-                label = stringResource(R.string.settings_renderer_title),
-                selectedPrefix = stringResource(R.string.settings_current_renderer_prefix),
-                hasOptions = availableRenderers.isNotEmpty(),
-                framed = false,
-                headerAction = {
-                    DomreiButton(
-                        text = stringResource(
-                            if (isImportingRendererPlugin) R.string.action_importing else R.string.action_import,
-                        ),
-                        variant = DomreiButtonVariant.SECONDARY,
-                        enabled = !isImportingRendererPlugin,
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        fontSize = 11.sp,
-                        contentSpacing = 5.dp,
-                        leadingContent = {
-                            if (isImportingRendererPlugin) {
-                                CircularProgressIndicator(
-                                    color = colors.accent,
-                                    strokeWidth = 1.8.dp,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            } else {
-                                DomreiActionButtonIcon(
-                                    iconRes = R.drawable.ic_import,
-                                    contentDescription = stringResource(R.string.action_import),
-                                    size = 13.dp,
-                                )
-                            }
-                        },
-                        onClick = onImportRendererPluginClick,
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (!rendererPluginImportError.isNullOrBlank()) {
-                    Text(
-                        text = rendererPluginImportError,
-                        color = colors.errorText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    )
-                }
-                availableRenderers.forEach { descriptor ->
-                    val isSelected = descriptor.id == selectedRendererDescriptor.id
-                    val pluginInfo = descriptor.pluginInfo
-                    DomreiDropdownOption(
-                        selected = isSelected,
-                        onClick = {
-                            onRendererSelect(descriptor)
-                            isRendererDropdownOpen = false
-                        },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = descriptor.displayName,
-                                        color = if (isSelected) colors.accent else colors.textPrimary,
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (descriptor.isPlugin) {
-                                        InlineTagLabel(
-                                            text = stringResource(R.string.settings_plugin_badge),
-                                            color = colors.accent,
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = descriptor.subtitle,
-                                    color = colors.textSubtle,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (pluginInfo != null && !pluginInfo.isInstalledApp) {
-                                DomreiIconButton(
-                                    variant = DomreiButtonVariant.DANGER,
-                                    size = 30.dp,
-                                    onClick = { onRequestDeletePlugin(pluginInfo) },
-                                ) {
-                                    DomreiActionButtonIcon(
-                                        iconRes = R.drawable.ic_remove,
-                                        contentDescription = stringResource(R.string.action_remove),
-                                        size = 14.dp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Renderer Configuration (for Configurable Plugins)
-            AnimatedVisibility(
-                visible = rendererConfigSpec.isNotEmpty,
-                enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DomreiDivider()
-                    DomreiDropdownCard(
-                        selectedValue = rendererConfigSummary,
-                        expanded = isConfigDropdownOpen,
-                        onExpandedChange = { isConfigDropdownOpen = it },
-                        label = stringResource(R.string.settings_renderer_config_title),
-                        framed = false,
-                        headerAction = {
-                            DomreiButton(
-                                text = stringResource(R.string.action_reset),
-                                variant = DomreiButtonVariant.SECONDARY,
-                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                                fontSize = 11.sp,
-                                contentSpacing = 5.dp,
-                                leadingContent = {
-                                    DomreiActionButtonIcon(iconRes = R.drawable.ic_reset, size = 13.dp)
-                                },
-                                onClick = onResetRendererConfig,
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rendererConfigSpec.selectables.forEach { selectable ->
-                                var isSelectableOpen by remember(selectable.key) { mutableStateOf(false) }
-                                val currentValue = rendererConfigState.selectedValues[selectable.key]
-                                    ?: selectable.defaultValue
-                                val isChecked = if (selectable.checkBeforeUsage) {
-                                    rendererConfigState.selectedEnabled[selectable.key] ?: selectable.defaultChecked
-                                } else {
-                                    true
-                                }
-                                val displayOptionLabel = selectable.optionLabels[currentValue] ?: currentValue
-
-                                DomreiDropdownCard(
-                                    selectedValue = displayOptionLabel,
-                                    expanded = isSelectableOpen,
-                                    onExpandedChange = { isSelectableOpen = it },
-                                    label = selectable.title,
-                                    enabled = isChecked,
-                                    headerAction = if (selectable.checkBeforeUsage) {
-                                        {
-                                            DomreiSwitch(
-                                                checked = isChecked,
-                                                onCheckedChange = { checked ->
-                                                    onRendererConfigStateChange(
-                                                        rendererConfigState.copy(
-                                                            selectedEnabled = rendererConfigState.selectedEnabled +
-                                                                (selectable.key to checked),
-                                                        ),
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    if (!selectable.description.isNullOrBlank()) {
-                                        Text(
-                                            text = selectable.description.orEmpty(),
-                                            color = colors.textSubtle,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                    selectable.options.forEach { option ->
-                                        val isOptionSelected = option == currentValue
-                                        DomreiDropdownOption(
-                                            selected = isOptionSelected,
-                                            onClick = {
-                                                onRendererConfigStateChange(
-                                                    rendererConfigState.copy(
-                                                        selectedValues = rendererConfigState.selectedValues +
-                                                            (selectable.key to option),
-                                                    ),
-                                                )
-                                                isSelectableOpen = false
-                                            },
-                                        ) {
-                                            Text(
-                                                text = selectable.optionLabels[option] ?: option,
-                                                color = if (isOptionSelected) colors.accent else colors.textPrimary,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Normal,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            rendererConfigSpec.toggleables.forEach { toggleable ->
-                                val checked = rendererConfigState.toggledKeys[toggleable.key]
-                                    ?: toggleable.defaultEnabled
-                                DomreiSwitchRow(
-                                    title = toggleable.title,
-                                    subtitle = toggleable.description,
-                                    checked = checked,
-                                    onCheckedChange = { isChecked ->
-                                        onRendererConfigStateChange(
-                                            rendererConfigState.copy(
-                                                toggledKeys = rendererConfigState.toggledKeys +
-                                                    (toggleable.key to isChecked),
-                                            ),
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-
-                            rendererConfigSpec.customizables.forEach { custom ->
-                                val currentText = rendererConfigState.customValues[custom.key]
-                                    ?: custom.defaultValue
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    DomreiTextField(
-                                        value = currentText,
-                                        onValueChange = { next ->
-                                            val filtered = if (custom.isNumber) {
-                                                next.filter { it.isDigit() || it == '-' }
-                                            } else {
-                                                next
-                                            }
-                                            onRendererConfigStateChange(
-                                                rendererConfigState.copy(
-                                                    customValues = rendererConfigState.customValues +
-                                                        (custom.key to filtered),
-                                                ),
-                                            )
-                                        },
-                                        label = custom.title,
-                                        placeholder = custom.defaultValue,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    if (!custom.description.isNullOrBlank()) {
-                                        Text(
-                                            text = custom.description.orEmpty(),
-                                            color = colors.textSubtle,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            DomreiDivider()
-        }
-
-        // 3. Resolution Scaler
-        val shownResolutionScale = resolutionScale.coerceIn(minResolutionScale, 200)
+        // Resolution Scaler
         DomreiLabeledSlider(
             title = stringResource(R.string.settings_res_scale_title),
             subtitle = stringResource(R.string.settings_res_scale_description),
-            valueLabel = "$shownResolutionScale%",
-            value = shownResolutionScale.toFloat(),
-            onValueChange = {
-                onResolutionScaleChange(it.roundToInt().coerceIn(minResolutionScale, 200))
-            },
+            valueLabel = "$resolutionScale%",
+            value = resolutionScale.toFloat(),
+            onValueChange = { onResolutionScaleChange(it.roundToInt().coerceIn(minResolutionScale, 200)) },
             valueRange = minResolutionScale.toFloat()..200f,
             modifier = Modifier.fillMaxWidth(),
         )
 
         DomreiDivider()
 
-        // 4. Ignore Notch
+        // Ignore Notch
         DomreiSwitchRow(
             title = stringResource(R.string.settings_ignore_notch_title),
             subtitle = stringResource(R.string.settings_ignore_notch_description),
@@ -1371,145 +979,7 @@ internal fun DisplayAndRendererSettingsContent(
 
         DomreiDivider()
 
-        // 5. Use System Vulkan Driver & Vulkan Driver selector
-        if (showVulkanDriver) {
-        DomreiSwitchRow(
-            title = stringResource(R.string.settings_system_vulkan_title),
-            subtitle = stringResource(R.string.settings_system_vulkan_description),
-            checked = useSystemVulkanDriver,
-            onCheckedChange = onUseSystemVulkanDriverChange,
-            framed = false,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        AnimatedVisibility(
-            visible = !useSystemVulkanDriver,
-            enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DomreiDivider()
-                DomreiDropdownCard(
-                    selectedValue = selectedVulkanDriverDescriptor.displayName,
-                    expanded = isVulkanDriverDropdownOpen,
-                    onExpandedChange = { isVulkanDriverDropdownOpen = it },
-                    label = stringResource(R.string.settings_vulkan_driver_title),
-                    selectedPrefix = stringResource(R.string.settings_current_vulkan_driver_prefix),
-                    hasOptions = availableVulkanDrivers.isNotEmpty(),
-                    framed = false,
-                    headerAction = {
-                        DomreiButton(
-                            text = stringResource(
-                                if (isImportingVulkanDriver) R.string.action_importing else R.string.action_import,
-                            ),
-                            variant = DomreiButtonVariant.SECONDARY,
-                            enabled = !isImportingVulkanDriver,
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                            fontSize = 11.sp,
-                            contentSpacing = 5.dp,
-                            leadingContent = {
-                                if (isImportingVulkanDriver) {
-                                    CircularProgressIndicator(
-                                        color = colors.accent,
-                                        strokeWidth = 1.8.dp,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                } else {
-                                    DomreiActionButtonIcon(
-                                        iconRes = R.drawable.ic_import,
-                                        contentDescription = stringResource(R.string.action_import),
-                                        size = 13.dp,
-                                    )
-                                }
-                            },
-                            onClick = onImportVulkanDriverClick,
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (!vulkanDriverImportError.isNullOrBlank()) {
-                        Text(
-                            text = vulkanDriverImportError,
-                            color = colors.errorText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
-                    }
-                    availableVulkanDrivers.forEach { driver ->
-                        val isSelected = driver.id == selectedVulkanDriverDescriptor.id
-                        val driverInfo = driver.driverInfo
-                        DomreiDropdownOption(
-                            selected = isSelected,
-                            onClick = {
-                                onVulkanDriverSelect(driver)
-                                isVulkanDriverDropdownOpen = false
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = driver.displayName,
-                                            color = if (isSelected) colors.accent else colors.textPrimary,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = 13.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (!driver.isDefault) {
-                                            InlineTagLabel(
-                                                text = stringResource(R.string.settings_vulkan_driver_badge),
-                                                color = colors.accent,
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = driver.subtitle,
-                                        color = colors.textSubtle,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (driverInfo != null) {
-                                    DomreiIconButton(
-                                        variant = DomreiButtonVariant.DANGER,
-                                        size = 30.dp,
-                                        onClick = { onRequestDeleteVulkanDriver(driverInfo) },
-                                    ) {
-                                        DomreiActionButtonIcon(
-                                            iconRes = R.drawable.ic_remove,
-                                            contentDescription = stringResource(R.string.action_remove),
-                                            size = 14.dp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        DomreiDivider()
-
-        // 7. Enable Sustained Performance Mode
+        // Enable Sustained Performance Mode
         DomreiSwitchRow(
             title = stringResource(R.string.settings_sustained_perf_title),
             subtitle = stringResource(R.string.settings_sustained_perf_description),
@@ -1519,23 +989,9 @@ internal fun DisplayAndRendererSettingsContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (showJavaRenderer) {
-            DomreiDivider()
-
-            // 8. Use Alternate Surface Rendering (SurfaceView vs TextureView)
-            DomreiSwitchRow(
-                title = stringResource(R.string.settings_surface_view_title),
-                subtitle = stringResource(R.string.settings_surface_view_description),
-                checked = useSurfaceViewRendering,
-                onCheckedChange = onUseSurfaceViewRenderingChange,
-                framed = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        // 9. Force Enable VSync (the Java surface, or Horizon's present mode)
+        // Force Enable VSync
         AnimatedVisibility(
-            visible = !showJavaRenderer || useSurfaceViewRendering,
+            visible = true,
             enter = fadeIn(tween(durationMillis = 180)) + expandVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 140)) + shrinkVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
         ) {
@@ -1550,20 +1006,6 @@ internal fun DisplayAndRendererSettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-        }
-
-        if (showJavaRenderer) {
-            DomreiDivider()
-
-            // 10. Use ANGLE (GLES wrapper backend override)
-            DomreiSwitchRow(
-                title = stringResource(R.string.settings_use_angle_title),
-                subtitle = stringResource(R.string.settings_use_angle_description),
-                checked = useAngle,
-                onCheckedChange = onUseAngleChange,
-                framed = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }

@@ -78,9 +78,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.domrei.gameengine.renderer.RendererPlugin
-import com.domrei.gameengine.renderer.VulkanDriverInfo
-import com.domrei.gameengine.runtime.JavaRuntimeVersion
 import com.domrei.launcher.minecraft.FabricLoaderVersionEntry
 import com.domrei.launcher.minecraft.MinecraftVersionFilter
 import com.domrei.launcher.minecraft.MinecraftVersionManifest
@@ -125,9 +122,6 @@ internal fun LauncherDialogOverlay(
     onRenameAccountConfirm: (String, String) -> Unit,
     onConfirmRemoveAccount: (LauncherAccount) -> Unit,
     onConfirmRemoveInstance: (LauncherInstance) -> Unit,
-    onConfirmRemoveRuntime: (JavaRuntimeVersion) -> Unit,
-    onConfirmRemovePlugin: (RendererPlugin) -> Unit,
-    onConfirmRemoveVulkanDriver: (VulkanDriverInfo) -> Unit,
     onAddControlLayoutConfirm: (String) -> Unit,
     onRenameControlLayoutConfirm: (String, String) -> Unit,
     onConfirmRemoveControlLayout: (ControlLayout) -> Unit,
@@ -191,33 +185,6 @@ internal fun LauncherDialogOverlay(
                     confirmText = stringResource(R.string.action_remove),
                     onCancel = onDismissDialog,
                     onConfirm = { onConfirmRemoveInstance(dialog.instance) },
-                )
-            }
-            is LauncherDialog.ConfirmRemoveRuntime -> {
-                LauncherConfirmDialogContent(
-                    title = stringResource(R.string.dialog_confirm_remove_runtime_title),
-                    message = stringResource(R.string.dialog_confirm_remove_runtime_message, dialog.runtime.displayName),
-                    confirmText = stringResource(R.string.action_remove),
-                    onCancel = onDismissDialog,
-                    onConfirm = { onConfirmRemoveRuntime(dialog.runtime) },
-                )
-            }
-            is LauncherDialog.ConfirmRemovePlugin -> {
-                LauncherConfirmDialogContent(
-                    title = stringResource(R.string.dialog_confirm_remove_plugin_title),
-                    message = stringResource(R.string.dialog_confirm_remove_plugin_message, dialog.plugin.displayName),
-                    confirmText = stringResource(R.string.action_remove),
-                    onCancel = onDismissDialog,
-                    onConfirm = { onConfirmRemovePlugin(dialog.plugin) },
-                )
-            }
-            is LauncherDialog.ConfirmRemoveVulkanDriver -> {
-                LauncherConfirmDialogContent(
-                    title = stringResource(R.string.dialog_confirm_remove_vulkan_driver_title),
-                    message = stringResource(R.string.dialog_confirm_remove_vulkan_driver_message, dialog.driver.displayName),
-                    confirmText = stringResource(R.string.action_remove),
-                    onCancel = onDismissDialog,
-                    onConfirm = { onConfirmRemoveVulkanDriver(dialog.driver) },
                 )
             }
             is LauncherDialog.AddControlLayout -> {
@@ -1176,7 +1143,7 @@ internal fun AddInstanceDialogContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            InstanceLoaderType.entries.forEach { loaderType ->
+                            InstanceLoaderType.entries.filter { it == InstanceLoaderType.HORIZON }.forEach { loaderType ->
                                 val title = stringResource(loaderType.titleRes)
                                 val enabled = loaderType.enabled
                                 DomreiCard(

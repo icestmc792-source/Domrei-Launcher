@@ -3,7 +3,6 @@ package com.domrei.launcher
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
-import com.domrei.gameengine.JvmGcMode
 import com.domrei.gameengine.runtime.InstalledJavaRuntime
 import com.domrei.gameengine.runtime.JavaRuntimeVersion
 import com.domrei.gameengine.runtime.JdkManager
@@ -136,7 +135,6 @@ class JavaPreferences(context: Context) {
         private const val KEY_CUSTOM_JVM_ARGS = "custom_jvm_args"
         const val DEFAULT_AUTO_SELECT_RUNTIME = true
         val DEFAULT_RUNTIME = JavaRuntimeVersion.JRE_21
-        val DEFAULT_GC_MODE = JvmGcMode.G1_TUNED
 
         const val MIN_MEMORY_MB = 256
         const val MEMORY_STEP_MB = 64
