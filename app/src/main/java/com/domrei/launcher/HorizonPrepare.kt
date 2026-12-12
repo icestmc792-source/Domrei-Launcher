@@ -32,6 +32,100 @@ internal object HorizonPrepare {
         return target
     }
 
+    /** Extracts the generated data bundled in the APK over the prepared folder. */
+    suspend fun installGenerated(context: Context, resources: File): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                resources.mkdirs()
+                context.assets.open("horizon-generated.zip").use { input ->
+                    java.util.zip.ZipInputStream(input).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && !entry.name.startsWith("assets/")) {
+                                val target = File(resources, entry.name)
+                                if (!target.canonicalPath.startsWith(
+                                        resources.canonicalPath + File.separator,
+                                    )
+                                ) {
+                                    error("unsafe resource entry: ${entry.name}")
+                                }
+                                target.parentFile?.mkdirs()
+                                target.outputStream().use { zip.copyTo(it) }
+                            }
+                            entry = zip.nextEntry
+                        }
+                    }
+                }
+            }
+        }
+
+    /**
+     * The preparer's shared inputs: the bundled root, the player's own Minecraft folder, the
+     * pinned Mojang version JSON (the launcher rewrites its local one) and the server jar the
+     * provisioner downloaded, when it is there.
+     */
+    private fun inputs(
+        root: File,
+        minecraftDir: File,
+        pinnedManifest: File,
+        version: String,
+        resources: File,
+    ): List<String> = buildList {
+        add("--root"); add(root.absolutePath)
+        add("--minecraft-dir"); add(minecraftDir.absolutePath)
+        add("--version-json"); add(pinnedManifest.absolutePath)
+        add("--output"); add(resources.absolutePath)
+        val serverJar = File(minecraftDir, "horizon-server-$version.jar")
+        if (serverJar.isFile) {
+            add("--server-jar"); add(serverJar.absolutePath)
+        }
+    }
+
+    /** Imports the client's assets/data and worldgen bundles; no Java is started. */
+    suspend fun assetsOnly(
+        context: Context,
+        root: File,
+        minecraftDir: File,
+        pinnedManifest: File,
+        version: String,
+        resources: File,
+    ): Result<Unit> = runPreparer(
+        context,
+        listOf("--assets-only") + inputs(root, minecraftDir, pinnedManifest, version, resources),
+    )
+
+    /** Runs one of the Java-free extra passes: sounds, languages, fonts, packs or panorama. */
+    suspend fun addAssets(
+        context: Context,
+        kind: String,
+        root: File,
+        minecraftDir: File,
+        pinnedManifest: File,
+        version: String,
+        resources: File,
+    ): Result<Unit> = runPreparer(
+        context,
+        listOf(kind) + inputs(root, minecraftDir, pinnedManifest, version, resources),
+    )
+
+    private suspend fun runPreparer(context: Context, arguments: List<String>): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val process = ProcessBuilder(
+                    listOf(executable(context).absolutePath) + arguments,
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val code = process.waitFor()
+                if (code != 0) {
+                    error(
+                        output.lineSequence().map { it.trim() }
+                            .firstOrNull { it.isNotEmpty() }
+                            ?: "horizon-prepare exited with status $code",
+                    )
+                }
+            }
+        }
+
     /** Verifies `resources` with `horizon-prepare --check`; no Java is started. */
     suspend fun check(context: Context, root: File, resources: File): Result<Unit> =
         withContext(Dispatchers.IO) {

@@ -154,7 +154,10 @@ fn main() -> ExitCode {
             "--assets-dir" => value("--assets-dir").map(|v| options.inputs.assets_dir = Some(v)),
             "--java-home" => value("--java-home").map(|v| options.java_home = Some(v)),
             "--assets-only" if inline.is_none() => {
+                // Like --prepare, the assets are copied from the pinned files, so those files
+                // are imported (and checked) first.
                 options.assets_only = true;
+                options.import = true;
                 Ok(())
             }
             "--root" => value("--root").map(|v| root = Some(v)),

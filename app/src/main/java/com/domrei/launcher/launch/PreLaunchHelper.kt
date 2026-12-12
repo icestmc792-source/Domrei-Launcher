@@ -204,18 +204,86 @@ val initialAccount = bridge.selectedAccount
                             horizonAccount = updatedAcc
                         }
 
-                        // No Java: the resources must already be prepared (an earlier version
-                        // or a copied resources folder). `--check` verifies them without Java.
+                        // Java-free preparation: download the pinned game files, overlay the
+                        // generated data bundled in the APK, then let the native preparer copy
+                        // assets, sounds and the extras. No JRE is downloaded or run.
                         val resources = File(HorizonLauncher.home(bridge.context), "resources")
-                        report("Checking Horizon resources")
-                        val checked = HorizonPrepare.check(bridge.context, root, resources)
+                        report("Checking Horizon resources", 0.01f)
+                        var checked = HorizonPrepare.check(bridge.context, root, resources)
+                        if (checked.isFailure) {
+                            val pinned = HorizonBaseProvisioner.ensurePinnedManifest(
+                                root = root,
+                                version = version,
+                                onProgress = { detail -> report(detail, 0.02f) },
+                            )
+                            val manifest = pinned.exceptionOrNull()
+                            if (manifest != null) {
+                                reportFailure(manifest.message ?: "pinned version file download failed")
+                                delay(2600L)
+                                return
+                            }
+                            val pinnedManifest = pinned.getOrThrow()
+                            val provision = HorizonBaseProvisioner.ensure(
+                                rootDir = bridge.instanceManager.rootDir,
+                                pinnedManifest = pinnedManifest,
+                                version = version,
+                                onProgress = { detail, fraction ->
+                                    report(detail, 0.03f + 0.45f * fraction)
+                                },
+                            )
+                            if (provision.isFailure) {
+                                reportFailure(
+                                    provision.exceptionOrNull()?.message ?: "Minecraft file download failed",
+                                )
+                                delay(2600L)
+                                return
+                            }
+                            report("Installing generated data", 0.5f)
+                            HorizonPrepare.installGenerated(bridge.context, resources)
+                                .onFailure {
+                                    reportFailure(
+                                        it.message ?: "the bundled Horizon resources are missing",
+                                    )
+                                    delay(2600L)
+                                    return
+                                }
+                            report("Importing assets", 0.6f)
+                            val assets = HorizonPrepare.assetsOnly(
+                                bridge.context,
+                                root,
+                                bridge.instanceManager.rootDir,
+                                pinnedManifest,
+                                version,
+                                resources,
+                            )
+                            if (assets.isFailure) {
+                                reportFailure(assets.exceptionOrNull()?.message ?: "asset import failed")
+                                delay(2600L)
+                                return
+                            }
+                            // `assetsOnly` already imported the title panorama, Unifont, the
+                            // built-in packs and the languages; the sounds are the one extra it
+                            // leaves out, so they are copied here before the final check.
+                            if (!File(resources, "assets/minecraft/sounds.json").isFile) {
+                                report("Copying sounds", 0.75f)
+                                HorizonPrepare.addAssets(
+                                    bridge.context,
+                                    "sounds",
+                                    root,
+                                    bridge.instanceManager.rootDir,
+                                    pinnedManifest,
+                                    version,
+                                    resources,
+                                )
+                            }
+                            report("Verifying resources", 0.9f)
+                            checked = HorizonPrepare.check(bridge.context, root, resources)
+                        }
                         if (checked.isFailure) {
                             reportFailure(
                                 "Horizon resources are not prepared: " +
-                                    (checked.exceptionOrNull()?.message
-                                        ?: "missing files") +
-                                    "\nThis Java-free build expects a prepared resources folder at " +
-                                    resources.absolutePath,
+                                    (checked.exceptionOrNull()?.message ?: "missing files") +
+                                    "\nResources folder: " + resources.absolutePath,
                             )
                             delay(6000L)
                             return

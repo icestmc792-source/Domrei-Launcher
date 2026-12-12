@@ -668,7 +668,7 @@ pub fn assets_only(options: &Options, log: Log, progress: Progress) -> Result<Pa
         log,
     );
     extract_client_resources(&found.jars["client"], &resources, indexed.as_mut().ok())?;
-    sounds::optional_imports(indexed.as_mut().ok(), log);
+    sounds::optional_imports(indexed.as_mut().map_err(|e| e.as_str()), log);
     worldgen_bundles_at(&found.jars["server"], &found.jars["client"], &resources, log)?;
     progress(1.0);
     Ok(resources)
@@ -1602,7 +1602,7 @@ fn worldgen_bundles_at(
             &pyjson::dumps(&resources, &pyjson::COMPACT),
         )
     })?;
-    (run.log)(&format!(
+    log(&format!(
         "Wrote the world generator's bundle{}",
         took(started)
     ));
