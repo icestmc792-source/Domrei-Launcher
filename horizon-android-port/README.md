@@ -22,6 +22,7 @@ cd horizon
 #   git apply ../horizon-android-port/port.patch
 #   git apply ../horizon-android-port/live-graphics.patch
 #   git apply ../horizon-android-port/custom-vulkan.patch
+#   git apply ../horizon-android-port/perf-overlay.patch
 #   cargo fetch
 #   bash ../horizon-android-port/vendor-winit.sh third_party/winit
 
@@ -116,6 +117,8 @@ original uncompressed/unsplit package was 199 MB).
   that library directly instead of Android's system loader. If it cannot load, or gives no
   Vulkan device, the client retries once with the system driver, so a bad driver cannot keep
   the game from starting.
+- **Minimal performance overlay**: the FPS overlay shows only `N fps`; the graph mode adds
+  the frame-time graph. Frame, max, CPU, GPU and wait times are no longer drawn.
 - **Stability on bionic**:
   - tick/frame lanes = 1 (no rayon helper pool);
   - `horizon-guest-stack` supports Android (160 MiB `RUST_MIN_STACK` thread);

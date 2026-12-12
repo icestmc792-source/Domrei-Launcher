@@ -1,0 +1,189 @@
+diff --git a/crates/horizon-client/src/perf_overlay.rs b/crates/horizon-client/src/perf_overlay.rs
+index a20b75a9..42d172a7 100644
+--- a/crates/horizon-client/src/perf_overlay.rs
++++ b/crates/horizon-client/src/perf_overlay.rs
+@@ -1,5 +1,5 @@
+-//! The performance overlay (Horizon's Overlay setting): frames per second,
+-//! frame, CPU, GPU and wait times, and a graph of recent frame times.
++//! The performance overlay (Horizon's Overlay setting): frames per second, and on
++//! the graph mode a graph of recent frame times.
+ use crate::{
+     graphics::Overlay,
+     hud::{HudAtlas, HudBatch, HudGlyphScratch, rgba},
+@@ -9,7 +9,6 @@ use std::collections::VecDeque;
+ use std::fmt::Write as _;
+ 
+ const HISTORY: usize = 160;
+-const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+ 
+ thread_local! {
+     static OVERLAY_GLYPH_SCRATCH: RefCell<Option<HudGlyphScratch>> =
+@@ -49,8 +48,7 @@ impl<const N: usize> std::fmt::Write for StackStr<N> {
+ pub struct FrameGraph {
+     /// Frame, CPU, GPU and wait milliseconds of recent frames, oldest first.
+     frames: VecDeque<(f32, f32, f32, f32)>,
+-    /// The resolution scale Dynamic Resolution has the world at, in percent, while it is on:
+-    /// the numbers above were measured at a resolution that moves.
++    /// The resolution scale Dynamic Resolution has the world at, in percent, while it is on.
+     pub dynamic_scale: Option<u32>,
+ }
+ impl FrameGraph {
+@@ -68,117 +66,48 @@ impl FrameGraph {
+         if mode == Overlay::Off || self.frames.is_empty() {
+             return;
+         }
+-        let mut sum_frame = 0.0f32;
+-        let mut sum_cpu = 0.0f32;
+-        let mut sum_gpu = 0.0f32;
+-        let mut sum_wait = 0.0f32;
+-        let mut worst = 0.0f32;
+-        for &(f, c, g, w) in &self.frames {
+-            sum_frame += f;
+-            sum_cpu += c;
+-            sum_gpu += g;
+-            sum_wait += w;
+-            worst = worst.max(f);
+-        }
+-        let inv_n = 1.0 / self.frames.len() as f32;
+-        let (frame, cpu, gpu, wait) = (
+-            sum_frame * inv_n,
+-            sum_cpu * inv_n,
+-            sum_gpu * inv_n,
+-            sum_wait * inv_n,
+-        );
+-        let mut line0 = StackStr::<64>::new();
+-        match self.dynamic_scale {
+-            Some(scale) => {
+-                let _ = write!(line0, "{:.0} fps  res {scale}%", 1000.0 / frame.max(0.001));
+-            }
+-            None => {
+-                let _ = write!(line0, "{:.0} fps", 1000.0 / frame.max(0.001));
+-            }
+-        }
+-        let mut line1 = StackStr::<64>::new();
+-        let _ = write!(line1, "frame {frame:.1} ms  max {worst:.1}");
+-        let lines = [line0.as_str(), line1.as_str()];
+-        // The times on a line of their own, each right-aligned in a slot as wide as the widest
+-        // two-digit time, so neither they nor the box move as they change.
+-        let mut cpu_s = StackStr::<16>::new();
+-        let mut gpu_s = StackStr::<16>::new();
+-        let mut wait_s = StackStr::<16>::new();
+-        let _ = write!(cpu_s, "{cpu:.1}");
+-        let _ = write!(gpu_s, "{gpu:.1}");
+-        let _ = write!(wait_s, "{wait:.1}");
+-        let times = [
+-            ("cpu ", cpu_s.as_str()),
+-            ("  gpu ", gpu_s.as_str()),
+-            ("  wait ", wait_s.as_str()),
+-        ];
+-        let digit = DIGITS
+-            .iter()
+-            .map(|d| atlas.font.width(d))
+-            .fold(0.0f32, f32::max);
+-        let min_slot = 3.0 * digit + atlas.font.width(".");
+-        let time_widths = times.map(|(label, value)| {
+-            let lw = atlas.font.width(label);
+-            let vw = atlas.font.width(value);
+-            (lw, vw, min_slot.max(vw))
+-        });
+-        let times_width =
+-            time_widths.iter().map(|&(lw, _, sw)| lw + sw).sum::<f32>() + atlas.font.width(" ms");
+-        let rows = lines.len() + 1;
+-        let width = 120.0f32.max(
+-            lines
+-                .iter()
+-                .map(|l| atlas.font.width(l))
+-                .fold(times_width, f32::max)
+-                + 6.0,
+-        );
++        let sum_frame: f32 = self.frames.iter().map(|frame| frame.0).sum();
++        let frame = sum_frame / self.frames.len() as f32;
++        let mut line = StackStr::<32>::new();
++        let _ = write!(line, "{:.0} fps", 1000.0 / frame.max(0.001));
++        let graph = mode == Overlay::Graph;
++        let text_width = atlas.font.width(line.as_str()) + 6.0;
++        let width = if graph {
++            120.0f32.max(text_width)
++        } else {
++            text_width.max(60.0)
++        };
++        let height = 14.0 + if graph { 38.0 } else { 0.0 };
+         let x = batch.width - width - 2.0;
+-        let graph = if mode == Overlay::Graph { 42.0 } else { 0.0 };
+         batch.fill(
+             atlas,
+             x,
+             2.0,
+             width,
+-            4.0 + rows as f32 * 10.0 + graph,
++            height,
+             rgba(0, 0, 0, 144),
+         );
+         OVERLAY_GLYPH_SCRATCH.with(|cell| {
+             let mut scratch = cell.borrow_mut();
+             let scratch = scratch.get_or_insert_with(HudGlyphScratch::new);
+-            for (i, &line) in lines.iter().enumerate() {
+-                let color = if i == 0 {
+-                    rgba(255, 255, 255, 255)
+-                } else {
+-                    rgba(200, 200, 200, 255)
+-                };
+-                batch.text_with_scratch(
+-                    atlas,
+-                    line,
+-                    x + 3.0,
+-                    4.0 + i as f32 * 10.0,
+-                    color,
+-                    true,
+-                    scratch,
+-                );
+-            }
+-            let grey = rgba(200, 200, 200, 255);
+-            let y = 4.0 + lines.len() as f32 * 10.0;
+-            let mut tx = x + 3.0;
+-            for (&(label, value), &(lw, vw, sw)) in times.iter().zip(&time_widths) {
+-                batch.text_with_scratch(atlas, label, tx, y, grey, true, scratch);
+-                tx += lw + sw;
+-                batch.text_with_scratch(atlas, value, tx - vw, y, grey, true, scratch);
+-            }
+-            batch.text_with_scratch(atlas, " ms", tx, y, grey, true, scratch);
++            batch.text_with_scratch(
++                atlas,
++                line.as_str(),
++                x + 3.0,
++                4.0,
++                rgba(255, 255, 255, 255),
++                true,
++                scratch,
++            );
+         });
+-        if mode != Overlay::Graph {
++        if !graph {
+             return;
+         }
+         // Bars of frame time on a 0..33 ms scale; lines at 60 and 30 fps.
+-        let (gy, gh) = (4.0 + rows as f32 * 10.0 + 2.0, 36.0);
++        let (gy, gh) = (16.0, 36.0);
+         let scale = gh / 33.3;
+         let bar = (width - 6.0) / HISTORY as f32;
+-        for (i, &(ms, cpu, _, _)) in self.frames.iter().enumerate() {
++        for (i, &(ms, _, _, _)) in self.frames.iter().enumerate() {
+             let height = (ms * scale).min(gh);
+             let bx = x + 3.0 + i as f32 * bar;
+             let color = if ms > 33.3 {
+@@ -189,15 +118,6 @@ impl FrameGraph {
+                 rgba(110, 210, 120, 255)
+             };
+             batch.fill(atlas, bx, gy + gh - height, bar.max(1.0), height, color);
+-            let cpu_height = (cpu * scale).min(height);
+-            batch.fill(
+-                atlas,
+-                bx,
+-                gy + gh - cpu_height,
+-                bar.max(1.0),
+-                cpu_height,
+-                rgba(80, 140, 230, 200),
+-            );
+         }
+         for target in [16.7, 33.3] {
+             let ly = gy + gh - target * scale;
