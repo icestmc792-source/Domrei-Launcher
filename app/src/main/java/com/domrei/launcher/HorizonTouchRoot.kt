@@ -216,8 +216,10 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     private fun finishLook(x: Float, y: Float) {
         HorizonLog.note("touch up (dragged=$dragged)")
         onPointer?.invoke(x, y, false)
-        // Over the world the client decides tap vs hold; a menu still clicks where it is.
-        if (!dragged && !(gestureMode && !cursorAllowed())) onTap?.invoke(x, y)
+        // Over the world, tapping is the gesture's job (place/attack/break/use) and is only run
+        // when the Gesture switch is on; with it off a world tap acts on nothing. In a menu a tap
+        // still clicks where it is.
+        if (!dragged && cursorAllowed()) onTap?.invoke(x, y)
         activeId = MotionEvent.INVALID_POINTER_ID
         scrollAccX = 0f
         scrollAccY = 0f
