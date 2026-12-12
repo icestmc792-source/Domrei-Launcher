@@ -8,7 +8,6 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -31,14 +30,16 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
+import android.widget.ListPopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import com.domrei.gameengine.controls.GameControlLayoutSummary
 import kotlin.math.abs
@@ -49,6 +50,18 @@ import kotlin.math.roundToInt
 enum class GameSidebarCategory(val titleRes: Int) {
     DISPLAY(R.string.game_sidebar_category_display),
     CONTROLS(R.string.game_sidebar_category_controls),
+}
+
+/** The performance overlay Horizon draws: its `horizon-graphics.txt` value and its label. */
+enum class HorizonOverlayMode(val fileValue: String, val labelRes: Int) {
+    OFF("off", R.string.game_sidebar_overlay_off),
+    FPS("fps", R.string.game_sidebar_overlay_fps),
+    FPS_GRAPH("graph", R.string.game_sidebar_overlay_fps_graph);
+
+    companion object {
+        fun fromFileValue(value: String?): HorizonOverlayMode =
+            entries.firstOrNull { it.fileValue == value } ?: OFF
+    }
 }
 
 /**
@@ -232,7 +245,7 @@ class HorizonSidebarOverlay(
     initialEdge: GameSidebarEdge,
     initialEdgeFraction: Float,
     initialResolutionScale: Int,
-    initialFpsEnabled: Boolean,
+    initialOverlayMode: HorizonOverlayMode,
     initialControlsHidden: Boolean = false,
     initialMouseMode: Boolean = false,
     initialCursorSpeed: Int = 100,
@@ -241,7 +254,7 @@ class HorizonSidebarOverlay(
     private val resolveResolutionPreview: (Int) -> Pair<Int, Int>,
     private val onEdgeCommitted: (GameSidebarEdge, Float) -> Unit,
     private val onResolutionScaleCommitted: (Int) -> Unit,
-    private val onFpsDisplayChanged: (Boolean) -> Unit,
+    private val onOverlayModeChanged: (HorizonOverlayMode) -> Unit,
     private val onControlsHiddenChanged: (Boolean) -> Unit = {},
     private val onMouseModeChanged: (Boolean) -> Unit = {},
     private val onCursorSpeedChanged: (Int) -> Unit = {},
@@ -256,7 +269,7 @@ class HorizonSidebarOverlay(
     private var liveFraction: Float = GameSidebarMath.clampFraction(initialEdgeFraction)
     private var selectedCategory: GameSidebarCategory = GameSidebarCategory.DISPLAY
     private var currentResolutionScale: Int = GameSidebarMath.clampResolutionScale(initialResolutionScale)
-    private var fpsEnabled: Boolean = initialFpsEnabled
+    private var overlayMode: HorizonOverlayMode = initialOverlayMode
     private var controlsHidden: Boolean = initialControlsHidden
     private var mouseMode: Boolean = initialMouseMode
     private var cursorSpeed: Int = initialCursorSpeed.coerceIn(25, 200)
@@ -295,8 +308,8 @@ class HorizonSidebarOverlay(
     private val categoryTabsRow: LinearLayout
     private val categoryTabViews = LinkedHashMap<GameSidebarCategory, TextView>()
     private val resolutionValueView: TextView
-    private val resolutionSlider: DomreiResolutionSlider
-    private val fpsSwitchControl: SwitchRowHandle
+    private val resolutionSlider: DomreiPercentSlider
+    private val overlayCurrentView: TextView
     private val hideControlsSwitchControl: SwitchRowHandle
     private val mouseSwitchControl: SwitchRowHandle
     private val cursorSpeedLabel: TextView
@@ -449,16 +462,18 @@ class HorizonSidebarOverlay(
             ),
         )
 
-        resolutionSlider = DomreiResolutionSlider(
+        resolutionSlider = DomreiPercentSlider(
             context = context,
-            initialScale = currentResolutionScale,
+            minValue = 50,
+            maxValue = 200,
+            initialValue = currentResolutionScale,
             accentColor = accentColor,
             secondaryAccentColor = secondaryAccentColor,
-            onScaleChanged = { scale ->
+            onValueChanged = { scale ->
                 currentResolutionScale = scale
                 updateResolutionReadout()
             },
-            onScaleCommitted = { scale ->
+            onValueCommitted = { scale ->
                 currentResolutionScale = scale
                 updateResolutionReadout()
                 onResolutionScaleCommitted(scale)
@@ -476,14 +491,50 @@ class HorizonSidebarOverlay(
 
         displayCard.addView(createHairlineDivider(topMarginDp = 4, bottomMarginDp = 7))
 
-        // Option 2: FPS Display Switch row
-        fpsSwitchControl = createSwitchRow(titleRes = R.string.game_sidebar_fps_display) {
-            fpsEnabled = !fpsEnabled
-            refreshSwitchVisuals(fpsSwitchControl, fpsEnabled, animate = true)
-            onFpsDisplayChanged(fpsEnabled)
+        // Option 2: Performance overlay (Off, FPS, FPS + Graph)
+        val overlayTrigger = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(2))
+            setOnClickListener { showOverlayDropdown(it) }
         }
+        val overlayLabelCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val overlayTitle = TextView(context).apply {
+            setText(R.string.game_sidebar_performance_overlay)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        overlayLabelCol.addView(overlayTitle)
+        overlayCurrentView = TextView(context).apply {
+            text = context.getString(overlayMode.labelRes)
+            setTextColor(accentColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        overlayLabelCol.addView(
+            overlayCurrentView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(2)
+            },
+        )
+        overlayTrigger.addView(
+            overlayLabelCol,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        overlayTrigger.addView(
+            DropdownChevronView(context),
+            LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                leftMargin = dp(8)
+            },
+        )
         displayCard.addView(
-            fpsSwitchControl.rowView,
+            overlayTrigger,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -555,24 +606,23 @@ class HorizonSidebarOverlay(
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         speedHeader.addView(cursorSpeedLabel)
-        val speedSlider = SeekBar(context).apply {
-            max = 175
-            progress = cursorSpeed - 25
-            progressTintList = ColorStateList.valueOf(accentColor)
-            thumbTintList = ColorStateList.valueOf(accentColor)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    cursorSpeed = (value + 25).coerceIn(25, 200)
-                    cursorSpeedLabel.text = "$cursorSpeed%"
-                    onCursorSpeedChanged(cursorSpeed)
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {}
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {}
-            })
-        }
+        val speedSlider = DomreiPercentSlider(
+            context = context,
+            minValue = 25,
+            maxValue = 200,
+            initialValue = cursorSpeed,
+            accentColor = accentColor,
+            secondaryAccentColor = secondaryAccentColor,
+            onValueChanged = { value ->
+                cursorSpeed = value.coerceIn(25, 200)
+                cursorSpeedLabel.text = "$cursorSpeed%"
+            },
+            onValueCommitted = { value ->
+                cursorSpeed = value.coerceIn(25, 200)
+                cursorSpeedLabel.text = "$cursorSpeed%"
+                onCursorSpeedChanged(cursorSpeed)
+            },
+        )
         speedRow.addView(
             speedHeader,
             LinearLayout.LayoutParams(
@@ -582,7 +632,9 @@ class HorizonSidebarOverlay(
         )
         speedRow.addView(
             speedSlider,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                topMargin = dp(2)
+            },
         )
         controlsCard.addView(speedRow)
         controlsCard.addView(createHairlineDivider(topMarginDp = 4, bottomMarginDp = 7))
@@ -681,7 +733,6 @@ class HorizonSidebarOverlay(
 
         refreshCategoryTabs()
         updateResolutionReadout()
-        refreshSwitchVisuals(fpsSwitchControl, fpsEnabled, animate = false)
         refreshSwitchVisuals(hideControlsSwitchControl, controlsHidden, animate = false)
         refreshSwitchVisuals(mouseSwitchControl, mouseMode, animate = false)
         refreshControlsDropdownUi(animateChevron = false)
@@ -748,7 +799,7 @@ class HorizonSidebarOverlay(
     fun updateResolutionScale(scale: Int) {
         val clamped = GameSidebarMath.clampResolutionScale(scale)
         currentResolutionScale = clamped
-        resolutionSlider.setScale(clamped)
+        resolutionSlider.setValue(clamped)
         updateResolutionReadout()
     }
 
@@ -1284,6 +1335,52 @@ class HorizonSidebarOverlay(
         }
     }
 
+    private fun showOverlayDropdown(anchor: View) {
+        val modes = HorizonOverlayMode.entries
+        val labels = modes.map { context.getString(it.labelRes) }
+        val adapter = object : ArrayAdapter<String>(
+            context,
+            android.R.layout.simple_list_item_1,
+            labels,
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getView(position, convertView, parent) as TextView
+                view.setTextColor(
+                    if (modes[position] == overlayMode) accentColor else Color.WHITE,
+                )
+                view.textSize = 13f
+                view.setPadding(dp(14), dp(10), dp(14), dp(10))
+                return view
+            }
+        }
+        ListPopupWindow(context).apply {
+            setAdapter(adapter)
+            anchorView = anchor
+            width = dp(220)
+            isModal = true
+            verticalOffset = dp(2)
+            setBackgroundDrawable(
+                GradientDrawable().apply {
+                    setColor(Color.argb(245, 24, 24, 24))
+                    cornerRadius = dpF(8)
+                    setStroke(dp(1).coerceAtLeast(1), Color.argb(72, 255, 255, 255))
+                },
+            )
+            setOnItemClickListener { _, _, position, _ ->
+                setOverlayMode(HorizonOverlayMode.entries[position])
+                dismiss()
+            }
+            show()
+        }
+    }
+
+    private fun setOverlayMode(mode: HorizonOverlayMode) {
+        if (overlayMode == mode) return
+        overlayMode = mode
+        overlayCurrentView.text = context.getString(mode.labelRes)
+        onOverlayModeChanged(mode)
+    }
+
     private fun refreshSwitchVisuals(control: SwitchRowHandle, checked: Boolean, animate: Boolean) {
         val onBg = Color.argb(56, 255, 255, 255)
         val offBg = Color.argb(31, 255, 255, 255)
@@ -1722,22 +1819,24 @@ class HorizonSidebarOverlay(
      * crisp `16dp` rounded-square thumb (`4dp` corner radius) with subtle white border,
      * and immediate touch-down + continuous drag tracking across the full track.
      */
-    private inner class DomreiResolutionSlider(
+    private inner class DomreiPercentSlider(
         context: Context,
-        initialScale: Int,
+        private val minValue: Int,
+        private val maxValue: Int,
+        initialValue: Int,
         private val accentColor: Int,
         private val secondaryAccentColor: Int,
-        private val onScaleChanged: (Int) -> Unit,
-        private val onScaleCommitted: (Int) -> Unit,
+        private val onValueChanged: (Int) -> Unit,
+        private val onValueCommitted: (Int) -> Unit,
     ) : View(context) {
 
-        private var scaleValue: Int = GameSidebarMath.clampResolutionScale(initialScale)
+        private var value: Int = initialValue.coerceIn(minValue, maxValue)
         private var isPressedTrack: Boolean = false
 
-        fun setScale(scale: Int) {
-            val clamped = GameSidebarMath.clampResolutionScale(scale)
-            if (scaleValue != clamped) {
-                scaleValue = clamped
+        fun setValue(next: Int) {
+            val clamped = next.coerceIn(minValue, maxValue)
+            if (value != clamped) {
+                value = clamped
                 invalidate()
             }
         }
@@ -1787,7 +1886,8 @@ class HorizonSidebarOverlay(
                 trackBgPaint,
             )
 
-            val fraction = ((scaleValue - 50).toFloat() / 150f).coerceIn(0f, 1f)
+            val span = (maxValue - minValue).toFloat().coerceAtLeast(1f)
+            val fraction = ((value - minValue).toFloat() / span).coerceIn(0f, 1f)
             val thumbCenterX = trackLeft + trackWidth * fraction
             if (lastFillWidth != trackWidth) {
                 lastFillWidth = trackWidth
@@ -1833,42 +1933,43 @@ class HorizonSidebarOverlay(
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)
                     isPressedTrack = true
-                    updateScaleFromTouchX(event.x)
+                    updateValueFromTouchX(event.x)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    updateScaleFromTouchX(event.x)
+                    updateValueFromTouchX(event.x)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    updateScaleFromTouchX(event.x)
+                    updateValueFromTouchX(event.x)
                     isPressedTrack = false
                     invalidate()
                     performClick()
-                    onScaleCommitted(scaleValue)
+                    onValueCommitted(value)
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     isPressedTrack = false
                     invalidate()
-                    onScaleCommitted(scaleValue)
+                    onValueCommitted(value)
                     return true
                 }
             }
             return super.onTouchEvent(event)
         }
 
-        private fun updateScaleFromTouchX(touchX: Float) {
+        private fun updateValueFromTouchX(touchX: Float) {
             val padX = dpF(9)
             val trackLeft = padX
             val trackRight = (width.toFloat() - padX).coerceAtLeast(trackLeft + 1f)
             val fraction = ((touchX - trackLeft) / (trackRight - trackLeft)).coerceIn(0f, 1f)
-            val nextScale = GameSidebarMath.clampResolutionScale((50f + fraction * 150f).roundToInt())
-            if (nextScale != scaleValue) {
-                scaleValue = nextScale
+            val span = (maxValue - minValue).toFloat().coerceAtLeast(1f)
+            val next = (minValue + fraction * span).roundToInt().coerceIn(minValue, maxValue)
+            if (next != value) {
+                value = next
                 invalidate()
-                onScaleChanged(scaleValue)
+                onValueChanged(value)
             }
         }
     }

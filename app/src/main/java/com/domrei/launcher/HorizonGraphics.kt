@@ -18,12 +18,19 @@ internal object HorizonGraphics {
     /** Horizon's sidebar settings (the Java engine keeps its own copy of this store). */
     const val OVERLAY_PREFS = "domrei_horizon_overlay_prefs"
     const val KEY_FPS_DISPLAY_ENABLED = "fps_display_enabled"
+    const val KEY_FPS_OVERLAY_MODE = "fps_overlay_mode"
 
     fun overlayPreferences(context: Context) =
         context.getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
 
     fun fpsDisplayEnabled(context: Context): Boolean =
         overlayPreferences(context).getBoolean(KEY_FPS_DISPLAY_ENABLED, false)
+
+    /** `fps` or `graph`: the overlay Horizon last used while the switch was on. */
+    fun fpsOverlayMode(context: Context): String {
+        val mode = overlayPreferences(context).getString(KEY_FPS_OVERLAY_MODE, "fps")
+        return if (mode == "graph") "graph" else "fps"
+    }
 
     /**
      * The launcher's Display resolution scaler, mapped onto Horizon's render scale. Horizon
@@ -39,7 +46,7 @@ internal object HorizonGraphics {
             gameDir,
             linkedMapOf(
                 "resolutionScale" to renderScale(context).toString(),
-                "overlay" to if (fpsDisplayEnabled(context)) "fps" else "off",
+                "overlay" to if (fpsDisplayEnabled(context)) fpsOverlayMode(context) else "off",
                 // FIFO presents on the display's vsync; Auto lets Horizon pick Immediate or
                 // Mailbox when vsync is off, which is what keeps the frame rate uncapped.
                 "presentMode" to if (vsync) "fifo" else "auto",
@@ -52,9 +59,14 @@ internal object HorizonGraphics {
         update(gameDir, mapOf("resolutionScale" to scale.coerceIn(50, 200).toString()))
     }
 
-    /** The sidebar's FPS Display switch changed; a running client reloads it within 250 ms. */
-    fun setFpsDisplay(gameDir: File, enabled: Boolean) {
-        update(gameDir, mapOf("overlay" to if (enabled) "fps" else "off"))
+    /** The sidebar's Performance overlay choice changed; a running client reloads it in 250 ms. */
+    fun setOverlayMode(gameDir: File, mode: String) {
+        val overlay = when (mode) {
+            "graph" -> "graph"
+            "fps" -> "fps"
+            else -> "off"
+        }
+        update(gameDir, mapOf("overlay" to overlay))
     }
 
     /**
@@ -70,6 +82,10 @@ internal object HorizonGraphics {
         values["overlay"]?.trim()?.let { overlay ->
             overlayPreferences(context).edit()
                 .putBoolean(KEY_FPS_DISPLAY_ENABLED, overlay == "fps" || overlay == "graph")
+                .putString(
+                    KEY_FPS_OVERLAY_MODE,
+                    if (overlay == "graph") "graph" else "fps",
+                )
                 .apply()
         }
     }

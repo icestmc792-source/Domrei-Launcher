@@ -5,6 +5,10 @@
     <string name="game_sidebar_resolution">Resolution</string>
     <string name="game_sidebar_resolution_value">%1$d%% (%2$dx%3$d)</string>
     <string name="game_sidebar_fps_display">FPS Display</string>
+    <string name="game_sidebar_performance_overlay">Performance overlay</string>
+    <string name="game_sidebar_overlay_off">Off</string>
+    <string name="game_sidebar_overlay_fps">FPS</string>
+    <string name="game_sidebar_overlay_fps_graph">FPS + Graph</string>
     <string name="game_sidebar_hide_controls">Hide</string>
     <string name="game_sidebar_mouse">Mouse cursor</string>
     <string name="game_sidebar_cursor_speed">Cursor speed</string>

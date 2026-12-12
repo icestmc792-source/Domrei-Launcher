@@ -19,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.domrei.gameengine.GameSidebarEdge
+import com.domrei.launcher.hud.HorizonOverlayMode
 import com.domrei.launcher.hud.HorizonSidebarOverlay
 import com.domrei.gameengine.HyperOsDisplayOptimizer
 import com.domrei.gameengine.controls.GameControlLayoutDocument
@@ -239,11 +240,17 @@ class HorizonActivity : NativeActivity() {
             accentColor = accent,
             initialEdge = GameSidebarEdge.entries.firstOrNull { it.name == savedEdge } ?: GameSidebarEdge.LEFT,
             initialEdgeFraction = overlayPrefs.getFloat(KEY_SIDEBAR_FRACTION, 0.5f),
-            // The launcher's Display resolution, and the FPS overlay the client draws from its
-            // own graphics settings. The client reloads the file when it changes, so the
-            // sidebar's controls apply to the running game.
+            // The launcher's Display resolution, and the performance overlay the client draws
+            // from its own graphics settings. The client reloads the file when it changes, so
+            // the sidebar's controls apply to the running game.
             initialResolutionScale = DisplayPreferences(this).loadResolutionScale(),
-            initialFpsEnabled = overlayPrefs.getBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, false),
+            initialOverlayMode = if (
+                overlayPrefs.getBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, false)
+            ) {
+                HorizonOverlayMode.fromFileValue(HorizonGraphics.fpsOverlayMode(this))
+            } else {
+                HorizonOverlayMode.OFF
+            },
             initialControlsHidden = hidden,
             initialMouseMode = mouseMode,
             initialCursorSpeed = cursorSpeed,
@@ -267,11 +274,15 @@ class HorizonActivity : NativeActivity() {
                 DisplayPreferences(this).saveResolutionScale(scale)
                 gameDir?.let { HorizonGraphics.setResolutionScale(it, scale) }
             },
-            onFpsDisplayChanged = { enabled ->
+            onOverlayModeChanged = { mode ->
                 overlayPrefs.edit()
-                    .putBoolean(HorizonGraphics.KEY_FPS_DISPLAY_ENABLED, enabled)
+                    .putBoolean(
+                        HorizonGraphics.KEY_FPS_DISPLAY_ENABLED,
+                        mode != HorizonOverlayMode.OFF,
+                    )
+                    .putString(HorizonGraphics.KEY_FPS_OVERLAY_MODE, mode.fileValue)
                     .apply()
-                gameDir?.let { HorizonGraphics.setFpsDisplay(it, enabled) }
+                gameDir?.let { HorizonGraphics.setOverlayMode(it, mode.fileValue) }
             },
             onControlsHiddenChanged = { controlsHidden ->
                 overlay.setControlsHidden(controlsHidden)
