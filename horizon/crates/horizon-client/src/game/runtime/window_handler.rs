@@ -580,8 +580,10 @@ impl Game<'_> {
 
 /// Dynamic world gestures (`Graphics::gesture`): a still finger held on the world becomes a
 /// break/use after [`TOUCH_HOLD`]; released before that it is a tap. A drag is a camera turn, not
-/// a gesture. The button pressed is the game's own left/right, so mining, using and attacking all
-/// follow the client's normal paths.
+/// a gesture. A second finger on the world while the first still presses becomes a tap only: the
+/// camera moved under it, or a HUD button held two thumbs, and a place there would be a guess.
+/// The button pressed is the game's own left/right, so mining, using and attacking all follow the
+/// client's normal paths.
 #[cfg(target_os = "android")]
 #[derive(Clone, Copy)]
 struct TouchGesture {
@@ -594,6 +596,11 @@ struct TouchGesture {
 #[cfg(target_os = "android")]
 static TOUCH_GESTURE: std::sync::Mutex<Option<TouchGesture>> = std::sync::Mutex::new(None);
 
+/// How many HUD fingers are down: a HUD button or a first world finger. A world finger joining a
+/// finger already down is the second of a two-thumb gesture.
+#[cfg(target_os = "android")]
+static HUD_FINGERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// How long a still finger stays down before it becomes a hold (Bedrock's break/use).
 #[cfg(target_os = "android")]
 const TOUCH_HOLD: Duration = Duration::from_millis(350);
@@ -603,6 +610,20 @@ fn lock_touch_gesture() -> std::sync::MutexGuard<'static, Option<TouchGesture>> 
     TOUCH_GESTURE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Another HUD finger is down (a control-layout button, or the first world finger).
+#[cfg(target_os = "android")]
+fn hud_finger_down() -> bool {
+    HUD_FINGERS.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+#[cfg(target_os = "android")]
+fn hud_fingers_changed() {
+    let fingers = HUD_FINGERS.load(std::sync::atomic::Ordering::Relaxed);
+    if fingers > 0 && let Some(gesture) = lock_touch_gesture().as_mut() {
+        gesture.dragged = true;
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -634,10 +655,13 @@ impl Game<'_> {
         }
         let gesture_on = self.settings.horizon.gesture && !gui;
         if gesture_on {
-            // Even a frame with no events must honour a still finger that became a hold.
+            // A HUD button can go down before the gesture the camera turns with: the next frame
+            // sees it and the gesture stops being a hold. Then a still finger that became a hold.
+            hud_fingers_changed();
             self.advance_touch_hold(event_loop, id);
         } else {
             self.cancel_touch_gesture(event_loop, id);
+            HUD_FINGERS.store(0, std::sync::atomic::Ordering::Relaxed);
         }
         if events.is_empty() {
             return;
@@ -709,6 +733,12 @@ impl Game<'_> {
     /// A down/up edge from the HUD while gestures own the world. A tap on a hotbar slot selects
     /// that slot; any other down/up is a tap (run when released) or a hold (run once [`TOUCH_HOLD`]
     /// passes, then released with the finger).
+    ///
+    /// A second finger reaching the world while one is still down (held on a control-layout
+    /// button, say) never extends that finger's look: it takes it over as a tap, so a thumb on a
+    /// button and a thumb turning the camera can stay down while a third finger places or attacks.
+    /// With any other finger down it cannot hold, so letting a list scroll or nudging the view is
+    /// never read as a break.
     fn touch_pointer(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -718,10 +748,9 @@ impl Game<'_> {
         down: bool,
     ) {
         if down {
+            let second = hud_finger_down();
+            HUD_FINGERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut state = lock_touch_gesture();
-            if state.is_some() {
-                return;
-            }
             if let Some(slot) = self.hotbar_slot_at(x, y) {
                 drop(state);
                 self.android_key(event_loop, 49 + slot as u16, true);
@@ -730,12 +759,19 @@ impl Game<'_> {
             }
             *state = Some(TouchGesture {
                 started: Instant::now(),
-                dragged: false,
+                dragged: second,
                 engaged: false,
                 button: None,
             });
             return;
         }
+        HUD_FINGERS
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |n| Some(n.saturating_sub(1)),
+            )
+            .ok();
         let gesture = lock_touch_gesture().take();
         let Some(gesture) = gesture else {
             return;
@@ -776,8 +812,8 @@ impl Game<'_> {
                 && !gesture.engaged
                 && !gesture.dragged
                 && gesture.started.elapsed() >= TOUCH_HOLD
-            {
-                let button = self.touch_hold_button();
+                && !hud_finger_down()
+            {                let button = self.touch_hold_button();
                 gesture.engaged = true;
                 gesture.button = Some(button);
                 press = Some(button);
@@ -790,6 +826,7 @@ impl Game<'_> {
 
     /// Gestures were turned off (or a screen opened) mid-touch: let go of a held button.
     fn cancel_touch_gesture(&mut self, event_loop: &ActiveEventLoop, id: winit::window::WindowId) {
+        HUD_FINGERS.store(0, std::sync::atomic::Ordering::Relaxed);
         let gesture = lock_touch_gesture().take();
         if let Some(gesture) = gesture
             && let Some(button) = gesture.button

@@ -51,6 +51,10 @@ class HorizonControlOverlay(
      * The bottom full-screen child. Keeping it in the same ViewGroup as the control leaves is what
      * makes Android's split dispatch route one finger to it and another to a button, in either
      * press order.
+     *
+     * A split stream starts at the finger that came down later, so the coordinates are made
+     * relative to this full-screen surface (its top left is the screen's) for the HUD root, which
+     * sees one event for every finger across every stream.
      */
     private inner class LookSurface(context: Context) : View(context) {
         override fun onTouchEvent(event: MotionEvent): Boolean =
