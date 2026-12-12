@@ -392,7 +392,7 @@ fun LauncherScreen(
         }
         if (task.loaderType == InstanceLoaderType.HORIZON) {
             val root = withContext(Dispatchers.IO) { HorizonLauncher.ensureRoot(context) }
-            val version = HorizonLauncher.pinnedVersion(root) ?: task.mcVersion
+            val version = HorizonLauncher.pinnedVersion(context) ?: task.mcVersion
             // Horizon has no Java instance files: only the instance record is written, and the
             // game folder stays empty. Every Horizon instance shares the pinned Minecraft files
             // and the prepared resources, though, so download and prepare them here when they are

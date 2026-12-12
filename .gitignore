@@ -18,11 +18,12 @@ skinview/build
 game-engine/build
 **/build/
 
-# Generated: Horizon native client and its preparer root (see app/build.gradle.kts)
+# Generated: Horizon native client (see app/build.gradle.kts)
 app/src/main/jniLibs/arm64-v8a/libmain.so
-app/src/main/assets/horizon-root.zip
 # Generated data from the build-time Java exporters (Horizon generated resources workflow)
 app/src/main/assets/horizon-generated.zip
+# Copied from horizon/research-lock.json by the `lockPins` Gradle task
+app/src/main/assets/horizon-lock.json
 
 # Local build artifacts from the Android port (rebuild with horizon-android-port/README.md)
 .kotlin/

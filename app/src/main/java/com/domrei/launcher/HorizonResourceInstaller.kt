@@ -9,11 +9,12 @@ import java.io.File
  * flow (where it runs eagerly, right after the instance is named) and the launch flow (where it is
  * the fallback when an instance is played before preparation finished).
  *
- * Everything here is Java-free: the launcher downloads the pinned game files into `data/data` from
- * the manifest `research-lock.json` pins, overlays the generated data bundled in the APK onto the
- * prepared folder in `Android/data`, and the native `horizon-prepare` copies assets, sounds and the
- * extras. No JRE is downloaded or run. [onStage] reports a human-readable stage and an overall
- * `0..1` fraction.
+ * Everything here is Java-free and needs no preparer root: the version pins are bundled in the APK
+ * ([HorizonLauncher.horizonPins]), the generated data is bundled in the APK (built by
+ * `.github/workflows/horizon-resources.yml`), and the launcher downloads the pinned game files into
+ * `data/data`. The native `horizon-prepare` copies the assets, sounds and the extras from those
+ * files (`--assets-only`, `sounds`). No JRE is downloaded or run. [onStage] reports a
+ * human-readable stage and an overall `0..1` fraction.
  */
 internal object HorizonResourceInstaller {
     /**
@@ -37,8 +38,14 @@ internal object HorizonResourceInstaller {
             return alreadyPrepared
         }
 
+        val pins = HorizonLauncher.horizonPins(context)
+            ?: return Result.failure(
+                IllegalStateException("the app's bundled Horizon pins are missing"),
+            )
+
         val pinned = HorizonBaseProvisioner.ensurePinnedManifest(
             root = root,
+            pins = pins,
             version = version,
         ) { detail -> onStage(detail, 0.02f) }
         val manifest = pinned.getOrElse { return Result.failure(it) }

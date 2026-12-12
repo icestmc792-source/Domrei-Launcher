@@ -137,31 +137,28 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(stageHorizonNativeLib)
 }
 
-// Stage the preparer's *root* (`horizon-prepare` reads `research-lock.json` and the exporter Java
-// sources from here) as a single asset zip. `HorizonLauncher` extracts it beside the app's files,
-// where the client's in-process preparation reads it. Shares the `horizonDir` property; no-op when
-// it is unset or the root files are absent.
-val stageHorizonRoot = tasks.register<Zip>("stageHorizonRoot") {
-    val dir = horizonDir?.let { file(it) }
-    onlyIf { dir != null && file(dir).resolve("research-lock.json").isFile }
-    if (dir != null) {
-        from(dir.resolve("research-lock.json"))
-        from(dir.resolve("mods/horizon/src/test/java/dev/horizonlab/parity")) {
-            into("mods/horizon/src/test/java/dev/horizonlab/parity")
-        }
-        val exporters = dir.resolve("exporters")
-        if (exporters.isDirectory) {
-            from(exporters) { into("exporters") }
-        }
-        // Extra preparer-root files kept in the Horizon checkout (e.g. the pinned 26.3 manifest).
-        val extra = dir.resolve("packaging/android/prepare-root-extra")
-        if (extra.isDirectory) {
-            from(extra)
-        }
-        archiveFileName.set("horizon-root.zip")
-        destinationDirectory.set(layout.projectDirectory.dir("src/main/assets"))
+// Bundle the version pins (`research-lock.json`) as `assets/horizon-lock.json`. It is the only part
+// of the preparer's root the launcher needs at runtime: the launcher downloads the Minecraft files
+// it names and the native `horizon-prepare --check` reads it from `HorizonLauncher.ensureRoot`. The
+// rest of the root (the Java exporters, the parity sources) never runs on Android, so the APK
+// carries no `horizon-root.zip`. The checkouts this project tracks keep the lock in `horizon/`;
+// `-PhorizonDir=` points at another one.
+val lockPins = tasks.register("lockPins") {
+    // Prefer the checkout named by `horizonDir`, else the vendored one (`horizonDir` is relative to
+    // `app/`, the module this file is in, like the README's `-PhorizonDir=../horizon`).
+    val sources = listOfNotNull(
+        horizonDir?.let { layout.projectDirectory.file("$it/research-lock.json") },
+        layout.projectDirectory.file("../horizon/research-lock.json"),
+    )
+    val target = layout.projectDirectory.file("src/main/assets/horizon-lock.json").asFile
+    inputs.files(sources)
+    outputs.file(target)
+    doLast {
+        val lock = sources.firstOrNull { it.asFile.isFile }
+            ?: error("no research-lock.json in ${sources.joinToString()}")
+        lock.asFile.copyTo(target, overwrite = true)
     }
 }
 tasks.matching { it.name == "preBuild" }.configureEach {
-    dependsOn(stageHorizonRoot)
+    dependsOn(lockPins)
 }

@@ -7,8 +7,12 @@ The compiled artefacts live in the launcher app:
 ```
 app/src/main/jniLibs/arm64-v8a/libmain.so
 app/src/main/jniLibs/arm64-v8a/libhorizon_prepare.so
-app/src/main/assets/horizon-root.zip
+app/src/main/assets/horizon-generated.zip
 ```
+
+`app/src/main/assets/horizon-lock.json` (the version pins) is copied from
+`horizon/research-lock.json` by the `lockPins` Gradle task. There is no preparer root
+(`horizon-root.zip`): the exporters only run at build time, so Android needs only the pins.
 
 ## Rebuilding
 
@@ -67,9 +71,10 @@ phone in a Java-free build. Instead:
    are reproduced on the device from the pinned files). The result is the
    `horizon-generated` artefact.
 2. **Packaging**: that zip is placed in `app/src/main/assets/horizon-generated.zip`.
-3. **Runtime** (`HorizonPrepare`, `PreLaunchHelper`): the launcher downloads the pinned
-   game files (client, server, libraries, asset objects), extracts `horizon-generated.zip`
-   over `files/horizon/resources`, then runs the native preparer with no Java:
+3. **Runtime** (`HorizonResourceInstaller`, `HorizonPrepare`): the launcher downloads the
+   pinned game files (client, server, libraries, asset objects) from the pins bundled as
+   `assets/horizon-lock.json`, extracts `horizon-generated.zip` over
+   `files/horizon/resources`, then runs the native preparer with no Java:
 
    ```
    horizon-prepare --assets-only --root … --minecraft-dir … --version-json … --server-jar … --output …
@@ -77,7 +82,9 @@ phone in a Java-free build. Instead:
    horizon-prepare --check      --root … --output …
    ```
 
-   The game starts only if `--check` accepts the folder. No JRE is downloaded or run.
+   The game starts only if `--check` accepts the folder. No JRE is downloaded or run. There is
+   no preparer root: `HorizonLauncher.ensureRoot` writes the bundled pins as `research-lock.json`
+   in a scratch folder, which is all `--root` is used for.
 
 `--assets-only` is a native-only mode added to `horizon-prepare`: it imports the pinned
 files (like `--prepare`) and copies the client's assets/data and the worldgen bundles, but
@@ -90,7 +97,8 @@ runs no exporter. The generated data it needs comes from the APK bundle.
 - **Prepared resources** (the folder the client reads as `HORIZON_RESOURCES`):
   `Android/data/<pkg>/files/horizon/resources` — beside the instances, so the player can see
   and manage it (`HorizonLauncher.resourcesDir`).
-- **Preparer root, logs, the extracted preparer:** `data/data/<pkg>/files/horizon`.
+- **Logs, the extracted preparer and its small root** (`research-lock.json` only):
+  `data/data/<pkg>/files/horizon`.
 - **Instances, worlds and crash reports:** `Android/data/<pkg>/files/instances`.
 
 ## APK size

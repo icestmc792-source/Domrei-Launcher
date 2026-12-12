@@ -30,18 +30,19 @@ internal object HorizonBaseProvisioner {
      * fresh install [ensure] would see no manifest, skip, and the client would then fail on the
      * first library the launcher's own install lacks. Fetching it here (from the URL
      * `research-lock.json` pins, whose path carries the SHA-1) lets one launch provision
-     * everything. No-op when the client already wrote it.
+     * everything. No-op when the client already wrote it. [pins] are the version's pins bundled in
+     * the app ([com.domrei.launcher.HorizonLauncher.horizonPins]).
      */
     suspend fun ensurePinnedManifest(
         root: File,
+        pins: JSONObject,
         version: String,
         onProgress: (String) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val pinned = File(root, ".local/minecraft/$version/manifest.json")
             if (pinned.isFile && pinned.length() > 0L) return@runCatching pinned
-            val lock = JSONObject(File(root, "research-lock.json").readText(Charsets.UTF_8))
-                .getJSONObject("minecraft")
+            val lock = pins.getJSONObject("minecraft")
             val sha1 = lock.getString("manifest_sha1")
             val pinnedVersion = lock.optString("version").ifBlank { version }
             onProgress("Minecraft $pinnedVersion version file")

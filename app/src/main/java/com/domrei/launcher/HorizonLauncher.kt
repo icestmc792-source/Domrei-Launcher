@@ -11,7 +11,6 @@ import kotlin.math.roundToInt
 import com.domrei.launcher.minecraft.MinecraftInstanceManager
 import java.io.File
 import java.nio.file.Files
-import java.util.zip.ZipInputStream
 
 /**
  * Starts a Horizon instance: Horizon's Rust client (`libmain.so`) is a `NativeActivity` that runs
@@ -20,12 +19,13 @@ import java.util.zip.ZipInputStream
  * The client takes `--resources`, `--game-dir`, `--home` and `--session-file` on the command line
  * on desktop; Android starts it without arguments, so [com.domrei.launcher] passes them as the
  * `HORIZON_*` variables instead. Resource preparation is Java-free and runs before this: the
- * launcher downloads the pinned game files, overlays the generated data bundled in the APK, and
- * lets the native preparer copy the assets (see [HorizonPrepare]). The game starts only after the
- * native `horizon-prepare --check` accepts the prepared resources folder.
+ * launcher downloads the game files [HorizonLauncher.pinnedVersion] names, overlays the generated
+ * data bundled in the APK, and lets the native preparer copy the assets (see [HorizonPrepare]).
+ * The version's pins come from [horizonPins], bundled in the app, so no preparer root is needed.
+ * The game starts only after the native `horizon-prepare --check` accepts the prepared folder.
  */
 internal object HorizonLauncher {
-    /** Where Horizon's own files (logs, the preparer root, the extracted preparer) live. */
+    /** Where Horizon's own files (logs, the extracted preparer and its root, the input ring) live. */
     fun home(context: Context): File = File(context.filesDir, "horizon")
 
     /**
@@ -44,12 +44,48 @@ internal object HorizonLauncher {
         return File(base, "horizon/resources")
     }
 
-    /** Horizon's pinned Minecraft version, from the bundled `research-lock.json`. */
-    fun pinnedVersion(root: File): String? = runCatching {
-        org.json.JSONObject(File(root, "research-lock.json").readText(Charsets.UTF_8))
-            .getJSONObject("minecraft")
-            .getString("version")
-    }.getOrNull()
+    /**
+     * The pinned Minecraft version, from the bundled `horizon-lock.json` (the launcher-side copy of
+     * Horizon's `research-lock.json`). The preparer's root is no longer needed at runtime: it only
+     * carried the Java exporters and the parity sources, none of which Android runs.
+     */
+    fun pinnedVersion(context: Context): String? = horizonPins(context)
+        ?.optJSONObject("minecraft")
+        ?.optString("version")
+        ?.takeIf { it.isNotBlank() }
+
+    private var bundledPins: org.json.JSONObject? = null
+
+    /** The bundled version pins (`horizon-lock.json` in the APK's assets), parsed once. */
+    @Synchronized
+    fun horizonPins(context: Context): org.json.JSONObject? {
+        bundledPins?.let { return it }
+        return runCatching {
+            context.assets.open("horizon-lock.json").use { input ->
+                org.json.JSONObject(input.bufferedReader().readText())
+            }
+        }.onSuccess { bundledPins = it }
+            .onFailure { HorizonLog.note("could not read the bundled Horizon pins: ${it.message}") }
+            .getOrNull()
+    }
+
+    /**
+     * The preparer's root: `--root`/`--check` read `research-lock.json` from it, so the bundled pins
+     * are also written there (a few kilobytes). The folder is a scratch directory in the app's
+     * private files, beside the extracted preparer.
+     */
+    internal fun ensureRoot(context: Context): File {
+        val root = File(home(context), "root")
+        val pins = horizonPins(context) ?: return root
+        // Always current: a build that ships newer pins must not keep an older root's version.
+        val lock = File(root, "research-lock.json")
+        runCatching {
+            if (lock.isFile && lock.readText(Charsets.UTF_8) == pins.toString()) return root
+            root.mkdirs()
+            lock.writeText(pins.toString(), Charsets.UTF_8)
+        }.onFailure { HorizonLog.note("could not write the preparer pins: ${it.message}") }
+        return root
+    }
 
     fun launch(
         context: Context,
@@ -287,37 +323,5 @@ internal object HorizonLauncher {
             }
         }.getOrNull()?.takeIf { it > 0f } ?: 60f
         return (hz * 1000f).roundToInt()
-    }
-
-    /**
-     * The preparer's root: `research-lock.json` and the exporter sources, extracted from the
-     * `horizon-root.zip` asset the build stages (see app/build.gradle.kts). Extracted once, beside
-     * the app's files, where the client's in-process `horizon-prepare` reads it.
-     */
-    internal fun ensureRoot(context: Context): File {
-        val root = File(home(context), "root")
-        if (File(root, "research-lock.json").isFile) return root
-        root.mkdirs()
-        runCatching {
-            context.assets.open("horizon-root.zip").use { input ->
-                ZipInputStream(input).use { zip ->
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        val target = File(root, entry.name)
-                        // Never write outside the root (a malicious or malformed zip).
-                        if (target.canonicalPath.startsWith(root.canonicalPath + File.separator)) {
-                            if (entry.isDirectory) {
-                                target.mkdirs()
-                            } else {
-                                target.parentFile?.mkdirs()
-                                target.outputStream().use { zip.copyTo(it) }
-                            }
-                        }
-                        entry = zip.nextEntry
-                    }
-                }
-            }
-        }
-        return root
     }
 }
