@@ -1,18 +1,14 @@
 package com.domrei.launcher
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The Horizon HUD root. The control overlay and the sidebar are its children; the overlay owns
@@ -31,6 +27,9 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
 
     /** An empty-screen drag moved by this much since the previous one: camera look. */
     var onLook: ((dx: Float, dy: Float) -> Unit)? = null
+
+    /** A menu drag scrolled by this many lines (horizontal, vertical); positive is content-moving. */
+    var onScroll: ((dx: Float, dy: Float) -> Unit)? = null
 
     /** When on, drags move the drawn pointer and a tap clicks at it instead of turning the view. */
     var mouseMode: Boolean = false
@@ -62,20 +61,18 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     private var dragged = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
+    /** Drag distance kept until it adds up to a wheel step ([emitScroll]). */
+    private var scrollAccX = 0f
+    private var scrollAccY = 0f
+
     private var cursorX = 0f
     private var cursorY = 0f
     private var cursorPlaced = false
 
-    private val cursorBitmap: Bitmap? by lazy {
-        BitmapFactory.decodeResource(resources, R.drawable.mouse_cursor)
+    private val cursorDrawable: Drawable? by lazy {
+        resources.getDrawable(R.drawable.mouse_cursor, null)
     }
-    private val cursorWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
-    }
-    private val cursorBlack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
-    }
-    private val cursorDest = RectF()
+    private val cursorDest = Rect()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -89,23 +86,17 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         if (!mouseMode || !cursorAllowed()) return
-        val bitmap = cursorBitmap ?: return
-        val height = dp(24f)
-        val width = height * bitmap.width / bitmap.height
-        cursorDest.set(cursorX, cursorY, cursorX + width, cursorY + height)
-        // A white body with a black outline: the downloaded shape is a dark arrow, and this keeps
-        // it visible on both the dark menus and bright worlds.
-        val outline = dp(1.1f)
-        for (dx in -1..1) {
-            for (dy in -1..1) {
-                if (dx == 0 && dy == 0) continue
-                canvas.save()
-                canvas.translate(dx * outline, dy * outline)
-                canvas.drawBitmap(bitmap, null, cursorDest, cursorBlack)
-                canvas.restore()
-            }
-        }
-        canvas.drawBitmap(bitmap, null, cursorDest, cursorWhite)
+        val drawable = cursorDrawable ?: return
+        // The arrow is a vector with its own dark outline, so it is drawn once, at whole pixels:
+        // crisp on every density, and the tip is the touch point.
+        val height = dp(24f).roundToInt().coerceAtLeast(1)
+        val width = (height.toFloat() * drawable.intrinsicWidth /
+            drawable.intrinsicHeight.coerceAtLeast(1)).roundToInt().coerceAtLeast(1)
+        val left = cursorX.roundToInt()
+        val top = cursorY.roundToInt()
+        cursorDest.set(left, top, left + width, top + height)
+        drawable.bounds = cursorDest
+        drawable.draw(canvas)
     }
 
     /**
@@ -117,6 +108,7 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
         // The drawn pointer belongs to screens. Over the world the same drag turns the camera,
         // even with the mouse option on: the client hides the pointer there (`cursorAllowed`).
         if (mouseMode && cursorAllowed()) return cursorTouch(event)
+        val menu = cursorAllowed()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex
@@ -128,6 +120,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     downX = lastX
                     downY = lastY
                     dragged = false
+                    scrollAccX = 0f
+                    scrollAccY = 0f
                     HorizonLog.note("touch down at ${lastX.toInt()},${lastY.toInt()}")
                     onPointer?.invoke(lastX, lastY, true)
                 }
@@ -148,7 +142,13 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                 val dx = x - lastX
                 val dy = y - lastY
                 if (dx != 0f || dy != 0f) {
-                    onLook?.invoke(dx, dy)
+                    if (menu) {
+                        // A menu: the finger drags a list. The pointer still follows it so a tap
+                        // lands where it is; the movement is a wheel scroll, not a camera turn.
+                        emitScroll(dx, dy)
+                    } else {
+                        onLook?.invoke(dx, dy)
+                    }
                     onPointer?.invoke(x, y, true)
                 }
                 lastX = x
@@ -167,10 +167,25 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     onPointer?.invoke(lastX, lastY, false)
                     activeId = MotionEvent.INVALID_POINTER_ID
                 }
+                scrollAccX = 0f
+                scrollAccY = 0f
                 return true
             }
         }
         return false
+    }
+
+    /** Turns drag pixels into whole wheel lines once they add up, so a menu scrolls smoothly. */
+    private fun emitScroll(dxPx: Float, dyPx: Float) {
+        val scroll = onScroll ?: return
+        scrollAccX += dxPx
+        scrollAccY += dyPx
+        val step = dp(44f).coerceAtLeast(1f)
+        if (abs(scrollAccX) < step && abs(scrollAccY) < step) return
+        // The content follows the finger: dragging down reveals what is above (scroll up, +y).
+        scroll(-scrollAccX / step, scrollAccY / step)
+        scrollAccX = 0f
+        scrollAccY = 0f
     }
 
     /** The HUD window is going away mid-gesture (the IME took the screen): drop held input. */
@@ -183,6 +198,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
             onPointer?.invoke(cursorX, cursorY, false)
             cursorPointer = MotionEvent.INVALID_POINTER_ID
         }
+        scrollAccX = 0f
+        scrollAccY = 0f
     }
 
     private fun finishLook(x: Float, y: Float) {
@@ -190,6 +207,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
         onPointer?.invoke(x, y, false)
         if (!dragged) onTap?.invoke(x, y)
         activeId = MotionEvent.INVALID_POINTER_ID
+        scrollAccX = 0f
+        scrollAccY = 0f
     }
 
     /** Mouse mode: a drag moves the drawn pointer, a tap clicks where it is. */
@@ -203,6 +222,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                 downY = event.getY(index)
                 lastX = downX
                 lastY = downY
+                scrollAccX = 0f
+                scrollAccY = 0f
                 if (!cursorPlaced && width > 0 && height > 0) {
                     cursorX = width / 2f
                     cursorY = height / 2f
@@ -225,6 +246,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     cursorY = (cursorY + dy).coerceIn(0f, (height - 1).coerceAtLeast(0).toFloat())
                     invalidate()
                     onPointer?.invoke(cursorX, cursorY, true)
+                    // With the pointer over a screen, dragging it also scrolls the screen.
+                    emitScroll(dx, dy)
                 }
                 return true
             }
@@ -238,6 +261,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     onTap?.invoke(cursorX, cursorY)
                 }
                 cursorPointer = MotionEvent.INVALID_POINTER_ID
+                scrollAccX = 0f
+                scrollAccY = 0f
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -245,6 +270,8 @@ internal class HorizonTouchRoot(context: Context) : FrameLayout(context) {
                     onPointer?.invoke(cursorX, cursorY, false)
                     cursorPointer = MotionEvent.INVALID_POINTER_ID
                 }
+                scrollAccX = 0f
+                scrollAccY = 0f
                 return true
             }
         }

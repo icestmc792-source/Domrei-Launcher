@@ -618,6 +618,13 @@ impl Game<'_> {
                         position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
                     });
                 }
+                crate::android_input::Event::Scroll { dx, dy } => {
+                    ApplicationHandler::window_event(self, event_loop, id, WindowEvent::MouseWheel {
+                        device_id: device,
+                        delta: winit::event::MouseScrollDelta::LineDelta(dx, dy),
+                        phase: winit::event::TouchPhase::Moved,
+                    });
+                }
                 crate::android_input::Event::Mouse { button, pressed } => {
                     let button = match button {
                         0 => MouseButton::Left,

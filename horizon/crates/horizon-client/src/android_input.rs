@@ -12,6 +12,7 @@ pub enum Event {
     Mouse { button: u8, pressed: bool },
     Key { glfw: u16, pressed: bool },
     Pointer { x: f32, y: f32, down: bool },
+    Scroll { dx: f32, dy: f32 },
     Text(String),
 }
 
@@ -32,6 +33,7 @@ const TYPE_MOUSE: i32 = 2;
 const TYPE_KEY: i32 = 3;
 const TYPE_POINTER: i32 = 4;
 const TYPE_TEXT: i32 = 5;
+const TYPE_SCROLL: i32 = 6;
 
 pub fn set_waker(proxy: winit::event_loop::EventLoopProxy<()>) {
     let _ = WAKER.set(proxy);
@@ -156,6 +158,7 @@ fn read_once(file: &std::fs::File) {
                 y: f2,
                 down: p1 != 0,
             },
+            TYPE_SCROLL => Event::Scroll { dx: f1, dy: f2 },
             TYPE_TEXT => {
                 let bytes = &slot[4..];
                 let length = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());

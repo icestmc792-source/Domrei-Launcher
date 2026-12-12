@@ -218,6 +218,7 @@ class HorizonActivity : NativeActivity() {
             cursorAllowed = { ring.guiWanted() }
             onPointer = { x, y, down -> ring.pointer(x, y, down) }
             onLook = { dx, dy -> ring.look(dx, dy) }
+            onScroll = { dx, dy -> ring.scroll(dx, dy) }
             onTap = { x, y ->
                 ring.pointer(x, y, true)
                 ring.mouseButton(0, true)
